@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,11 +66,20 @@ impl App {
     }
 
     async fn exec(&mut self, cmd: Command) {
+        let mut queue = VecDeque::new();
+        queue.push_back(cmd);
+
+        while let Some(cmd) = queue.pop_front() {
+            self.exec_one(cmd, &mut queue).await;
+        }
+    }
+
+    async fn exec_one(&mut self, cmd: Command, queue: &mut VecDeque<Command>) {
         match cmd {
             Command::None => {}
             Command::Batch(cmds) => {
-                for c in cmds {
-                    Box::pin(self.exec(c)).await;
+                for cmd in cmds {
+                    queue.push_back(cmd);
                 }
             }
 

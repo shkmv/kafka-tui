@@ -4,21 +4,21 @@ use std::path::PathBuf;
 use crate::app::state::ConnectionProfile;
 use crate::error::{AppError, AppResult};
 
-/// Get the path to the connections file
-fn get_connections_path() -> PathBuf {
+/// Get the path to the connections directory, creating it if needed.
+fn get_connections_path() -> AppResult<PathBuf> {
     let config_dir = dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("kafka-tui");
 
-    // Ensure directory exists
-    let _ = fs::create_dir_all(&config_dir);
+    fs::create_dir_all(&config_dir)
+        .map_err(|e| AppError::Config(format!("Failed to create config directory: {}", e)))?;
 
-    config_dir.join("connections.json")
+    Ok(config_dir.join("connections.json"))
 }
 
 /// Load all saved connection profiles
 pub fn load_connections() -> AppResult<Vec<ConnectionProfile>> {
-    let path = get_connections_path();
+    let path = get_connections_path()?;
 
     if !path.exists() {
         return Ok(vec![]);
@@ -39,9 +39,8 @@ pub fn load_connections() -> AppResult<Vec<ConnectionProfile>> {
 
 /// Save a connection profile (add or update)
 pub fn save_connection(profile: &ConnectionProfile) -> AppResult<()> {
-    let mut profiles = load_connections().unwrap_or_default();
+    let mut profiles = load_connections()?;
 
-    // Check if profile with this ID already exists
     if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
         *existing = profile.clone();
     } else {
@@ -53,14 +52,14 @@ pub fn save_connection(profile: &ConnectionProfile) -> AppResult<()> {
 
 /// Delete a connection profile by ID
 pub fn delete_connection(id: uuid::Uuid) -> AppResult<()> {
-    let mut profiles = load_connections().unwrap_or_default();
+    let mut profiles = load_connections()?;
     profiles.retain(|p| p.id != id);
     save_all_connections(&profiles)
 }
 
 /// Save all connections to file
 fn save_all_connections(profiles: &[ConnectionProfile]) -> AppResult<()> {
-    let path = get_connections_path();
+    let path = get_connections_path()?;
 
     let content = serde_json::to_string_pretty(profiles)
         .map_err(|e| AppError::Config(format!("Failed to serialize connections: {}", e)))?;

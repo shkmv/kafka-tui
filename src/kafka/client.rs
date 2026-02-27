@@ -473,8 +473,16 @@ impl KafkaClient {
         })
     }
 
+    /// Parse consumer group member assignment from binary protocol data.
+    ///
+    /// Parses version 0 of the consumer protocol assignment format.
+    /// Applies upper bounds on topic and partition counts to guard against
+    /// malformed or malicious payloads.
     fn parse_member_assignment(data: &[u8]) -> Vec<TopicPartition> {
-        // Member assignment is binary protocol, simplified parsing
+        // Reasonable upper bounds for untrusted binary data.
+        const MAX_TOPICS: usize = 10_000;
+        const MAX_PARTITIONS_PER_TOPIC: usize = 10_000;
+
         // Format: version(2) + topic_count(4) + [topic_name_len(2) + topic_name + partition_count(4) + [partition(4)]]
         if data.len() < 6 {
             return vec![];
@@ -484,21 +492,27 @@ impl KafkaClient {
         let mut pos = 2; // skip version
 
         if pos + 4 > data.len() { return result; }
-        let topic_count = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]) as usize;
+        let raw_topic_count = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]);
         pos += 4;
+        if raw_topic_count < 0 { return result; }
+        let topic_count = (raw_topic_count as usize).min(MAX_TOPICS);
 
         for _ in 0..topic_count {
             if pos + 2 > data.len() { break; }
-            let topic_len = i16::from_be_bytes([data[pos], data[pos+1]]) as usize;
+            let raw_topic_len = i16::from_be_bytes([data[pos], data[pos+1]]);
             pos += 2;
+            if raw_topic_len < 0 { break; }
+            let topic_len = raw_topic_len as usize;
 
             if pos + topic_len > data.len() { break; }
             let topic = String::from_utf8_lossy(&data[pos..pos+topic_len]).to_string();
             pos += topic_len;
 
             if pos + 4 > data.len() { break; }
-            let partition_count = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]) as usize;
+            let raw_partition_count = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]);
             pos += 4;
+            if raw_partition_count < 0 { break; }
+            let partition_count = (raw_partition_count as usize).min(MAX_PARTITIONS_PER_TOPIC);
 
             for _ in 0..partition_count {
                 if pos + 4 > data.len() { break; }
