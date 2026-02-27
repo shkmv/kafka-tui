@@ -19,9 +19,6 @@ futures = "0.3"
 # Kafka Client
 rdkafka = { version = "0.38", features = ["cmake-build", "ssl", "sasl", "tokio", "libz", "zstd", "external-lz4"] }
 
-# Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
-
 # Configuration & Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -45,7 +42,6 @@ chrono = { version = "0.4", features = ["serde"] }
 # Utilities
 uuid = { version = "1.11", features = ["v4", "serde"] }
 dirs = "6.0"
-strum = { version = "0.27", features = ["derive"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

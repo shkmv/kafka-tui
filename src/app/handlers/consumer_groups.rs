@@ -46,7 +46,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
         }
 
         Action::ViewConsumerGroupDetails(id) => {
-            state.screen_history.push(state.active_screen.clone());
+            state.push_screen();
             state.consumer_groups_state.current_detail = None;
             state.consumer_groups_state.detail_tab = ConsumerGroupDetailTab::default();
             state.active_screen = Screen::ConsumerGroupDetails { group_id: id.clone() };

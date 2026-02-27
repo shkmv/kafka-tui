@@ -5,9 +5,6 @@ pub enum AppError {
     #[error("Kafka error: {0}")]
     Kafka(String),
 
-    #[error("Database error: {0}")]
-    Database(String),
-
     #[error("Configuration error: {0}")]
     Config(String),
 
@@ -36,12 +33,6 @@ pub enum AppError {
 impl From<rdkafka::error::KafkaError> for AppError {
     fn from(err: rdkafka::error::KafkaError) -> Self {
         AppError::Kafka(err.to_string())
-    }
-}
-
-impl From<sqlx::Error> for AppError {
-    fn from(err: sqlx::Error) -> Self {
-        AppError::Database(err.to_string())
     }
 }
 

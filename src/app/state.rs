@@ -3,6 +3,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub const MAX_SCREEN_HISTORY: usize = 50;
+pub const MAX_TOAST_MESSAGES: usize = 20;
+pub const MAX_MESSAGES: usize = 10_000;
+
 #[derive(Debug, Default)]
 pub struct AppState {
     pub active_screen: Screen,
@@ -16,6 +20,16 @@ pub struct AppState {
     pub ui_state: UiState,
     pub running: bool,
     pub last_error: Option<String>,
+}
+
+impl AppState {
+    /// Push the current screen onto the history stack, enforcing an upper bound.
+    pub fn push_screen(&mut self) {
+        if self.screen_history.len() >= MAX_SCREEN_HISTORY {
+            self.screen_history.remove(0);
+        }
+        self.screen_history.push(self.active_screen.clone());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -220,7 +234,6 @@ pub struct MessagesState {
     pub partition_filter: Option<i32>,
     pub offset_mode: OffsetMode,
     pub loading: bool,
-    pub consumer_running: bool,
     pub detail_expanded: bool,
     pub current_topic: Option<String>,
 }

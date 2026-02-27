@@ -32,6 +32,10 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
         }
 
         Action::MessageReceived(msg) => {
+            use crate::app::state::MAX_MESSAGES;
+            if state.messages_state.messages.len() >= MAX_MESSAGES {
+                state.messages_state.messages.remove(0);
+            }
             state.messages_state.messages.push(msg.clone());
             Some(Command::None)
         }
@@ -61,20 +65,6 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
         Action::SetPartitionFilter(p) => {
             state.messages_state.partition_filter = *p;
             Some(Command::None)
-        }
-
-        Action::StartConsuming { topic } => {
-            state.messages_state.consumer_running = true;
-            Some(Command::StartMessageConsumer {
-                topic: topic.clone(),
-                offset_mode: state.messages_state.offset_mode.clone(),
-                partition: state.messages_state.partition_filter,
-            })
-        }
-
-        Action::StopConsuming => {
-            state.messages_state.consumer_running = false;
-            Some(Command::StopMessageConsumer)
         }
 
         Action::ProduceMessage {

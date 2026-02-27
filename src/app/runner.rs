@@ -146,8 +146,6 @@ impl App {
                 });
             }
 
-            Command::StartMessageConsumer { .. } | Command::StopMessageConsumer => {}
-
             Command::ProduceKafkaMessage { topic, key, value, headers } => {
                 self.spawn_kafka(move |c, tx| async move {
                     match c.produce_message(&topic, key.as_deref(), &value, &headers).await {

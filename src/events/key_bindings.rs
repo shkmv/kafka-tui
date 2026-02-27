@@ -244,8 +244,11 @@ pub fn screen_key_binding(screen: &Screen, key: KeyEvent, sidebar_focused: bool)
         };
     }
 
-    // List navigation
-    let nav = match key.code {
+    list_nav_key(key).or_else(|| screen_specific_key(screen, key))
+}
+
+fn list_nav_key(key: KeyEvent) -> Option<Action> {
+    match key.code {
         KeyCode::Up | KeyCode::Char('k') => Some(Action::MoveUp),
         KeyCode::Down | KeyCode::Char('j') => Some(Action::MoveDown),
         KeyCode::PageUp => Some(Action::PageUp),
@@ -253,78 +256,134 @@ pub fn screen_key_binding(screen: &Screen, key: KeyEvent, sidebar_focused: bool)
         KeyCode::Home | KeyCode::Char('g') => Some(Action::ScrollToTop),
         KeyCode::End | KeyCode::Char('G') => Some(Action::ScrollToBottom),
         _ => None,
-    };
-    if nav.is_some() { return nav; }
+    }
+}
 
+fn screen_specific_key(screen: &Screen, key: KeyEvent) -> Option<Action> {
     match screen {
-        Screen::Welcome => match key.code {
-            KeyCode::Enter => Some(Action::Select),
-            KeyCode::Char('n') => Some(Action::ShowModal(ModalType::ConnectionForm(Default::default()))),
-            KeyCode::Char('d') => Some(Action::RequestDeleteConnection),
-            _ => None,
-        },
-        Screen::Topics => match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Enter | KeyCode::Char('m')) => Some(Action::Select),
-            (KeyModifiers::NONE, KeyCode::Char('i')) => Some(Action::RequestViewTopicDetails),
-            (KeyModifiers::NONE, KeyCode::Char('n')) => Some(Action::ShowModal(ModalType::TopicCreateForm(Default::default()))),
-            (KeyModifiers::NONE, KeyCode::Char('/')) => Some(Action::ShowModal(ModalType::Input {
-                title: "Filter".into(), placeholder: "".into(), value: String::new(), action: InputAction::FilterTopics,
-            })),
-            (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(Action::ClearTopicFilter),
-            (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => Some(Action::FetchTopics),
-            _ => None,
-        },
-        Screen::TopicDetails { topic_name } => {
-            // Need access to state for partition count - handle 'p' in handler instead
-            match key.code {
-                KeyCode::Tab | KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => Some(Action::SwitchTopicDetailTab),
-                KeyCode::Char('m') => Some(Action::ViewTopicMessages(topic_name.clone())),
-                KeyCode::Char('d') => Some(Action::ShowModal(ModalType::Confirm {
-                    title: "Delete Topic".into(),
-                    message: format!("Delete '{}'?", topic_name),
-                    action: ConfirmAction::DeleteTopic(topic_name.clone()),
-                })),
-                // 'p' - add partitions (handled in handler with state access)
-                // 'e' - edit config (handled in handler with state access)
-                // 'x' - purge (handled in handler with state access)
-                KeyCode::F(5) => Some(Action::ViewTopicDetails(topic_name.clone())),
-                _ => None,
-            }
+        Screen::Welcome => welcome_key(key),
+        Screen::Topics => topics_key(key),
+        Screen::TopicDetails { topic_name } => topic_details_key(key, topic_name),
+        Screen::Messages { topic_name } => messages_key(key, topic_name),
+        Screen::ConsumerGroups => consumer_groups_key(key),
+        Screen::ConsumerGroupDetails { group_id } => consumer_group_details_key(key, group_id),
+        Screen::Brokers => brokers_key(key),
+        Screen::Logs => logs_key(key),
+    }
+}
+
+fn welcome_key(key: KeyEvent) -> Option<Action> {
+    match key.code {
+        KeyCode::Enter => Some(Action::Select),
+        KeyCode::Char('n') => Some(Action::ShowModal(ModalType::ConnectionForm(Default::default()))),
+        KeyCode::Char('d') => Some(Action::RequestDeleteConnection),
+        _ => None,
+    }
+}
+
+fn topics_key(key: KeyEvent) -> Option<Action> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Enter | KeyCode::Char('m')) => Some(Action::Select),
+        (KeyModifiers::NONE, KeyCode::Char('i')) => Some(Action::RequestViewTopicDetails),
+        (KeyModifiers::NONE, KeyCode::Char('n')) => {
+            Some(Action::ShowModal(ModalType::TopicCreateForm(Default::default())))
         }
-        Screen::Messages { topic_name } => match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Char('v') | KeyCode::Enter) => Some(Action::ToggleMessageDetail),
-            (KeyModifiers::NONE, KeyCode::Char('p')) => Some(Action::ShowModal(ModalType::ProduceForm(ProduceFormState {
-                topic: topic_name.clone(), ..Default::default()
-            }))),
-            (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => Some(Action::FetchMessages {
-                topic: topic_name.clone(), offset_mode: OffsetMode::Latest, partition: None,
-            }),
-            (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(Action::ClearMessages),
-            _ => None,
-        },
-        Screen::ConsumerGroups => match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Enter) => Some(Action::Select),
-            (KeyModifiers::NONE, KeyCode::Char('/')) => Some(Action::ShowModal(ModalType::Input {
-                title: "Filter".into(), placeholder: "".into(), value: String::new(), action: InputAction::FilterConsumerGroups,
-            })),
-            (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(Action::ClearConsumerGroupFilter),
-            (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => Some(Action::FetchConsumerGroups),
-            _ => None,
-        },
-        Screen::ConsumerGroupDetails { group_id } => match key.code {
-            KeyCode::Tab | KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => Some(Action::SwitchConsumerGroupDetailTab),
-            KeyCode::F(5) => Some(Action::ViewConsumerGroupDetails(group_id.clone())),
-            _ => None,
-        },
-        Screen::Brokers => match (key.modifiers, key.code) {
-            (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => Some(Action::FetchBrokers),
-            _ => None,
-        },
-        Screen::Logs => match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Char('c')) => Some(Action::ClearLogs),
-            (KeyModifiers::NONE, KeyCode::Char('f') | KeyCode::Char('/')) => Some(Action::CycleLogFilter),
-            _ => None,
-        },
+        (KeyModifiers::NONE, KeyCode::Char('/')) => Some(Action::ShowModal(ModalType::Input {
+            title: "Filter".into(),
+            placeholder: "".into(),
+            value: String::new(),
+            action: InputAction::FilterTopics,
+        })),
+        (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(Action::ClearTopicFilter),
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => {
+            Some(Action::FetchTopics)
+        }
+        _ => None,
+    }
+}
+
+fn topic_details_key(key: KeyEvent, topic_name: &str) -> Option<Action> {
+    match key.code {
+        KeyCode::Tab | KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => {
+            Some(Action::SwitchTopicDetailTab)
+        }
+        KeyCode::Char('m') => Some(Action::ViewTopicMessages(topic_name.to_string())),
+        KeyCode::Char('d') => Some(Action::ShowModal(ModalType::Confirm {
+            title: "Delete Topic".into(),
+            message: format!("Delete '{}'?", topic_name),
+            action: ConfirmAction::DeleteTopic(topic_name.to_string()),
+        })),
+        KeyCode::F(5) => Some(Action::ViewTopicDetails(topic_name.to_string())),
+        _ => None,
+    }
+}
+
+fn messages_key(key: KeyEvent, topic_name: &str) -> Option<Action> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Char('v') | KeyCode::Enter) => {
+            Some(Action::ToggleMessageDetail)
+        }
+        (KeyModifiers::NONE, KeyCode::Char('p')) => {
+            Some(Action::ShowModal(ModalType::ProduceForm(ProduceFormState {
+                topic: topic_name.to_string(),
+                ..Default::default()
+            })))
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => {
+            Some(Action::FetchMessages {
+                topic: topic_name.to_string(),
+                offset_mode: OffsetMode::Latest,
+                partition: None,
+            })
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(Action::ClearMessages),
+        _ => None,
+    }
+}
+
+fn consumer_groups_key(key: KeyEvent) -> Option<Action> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Enter) => Some(Action::Select),
+        (KeyModifiers::NONE, KeyCode::Char('/')) => Some(Action::ShowModal(ModalType::Input {
+            title: "Filter".into(),
+            placeholder: "".into(),
+            value: String::new(),
+            action: InputAction::FilterConsumerGroups,
+        })),
+        (KeyModifiers::CONTROL, KeyCode::Char('l')) => Some(Action::ClearConsumerGroupFilter),
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => {
+            Some(Action::FetchConsumerGroups)
+        }
+        _ => None,
+    }
+}
+
+fn consumer_group_details_key(key: KeyEvent, group_id: &str) -> Option<Action> {
+    match key.code {
+        KeyCode::Tab | KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => {
+            Some(Action::SwitchConsumerGroupDetailTab)
+        }
+        KeyCode::F(5) => Some(Action::ViewConsumerGroupDetails(group_id.to_string())),
+        _ => None,
+    }
+}
+
+fn brokers_key(key: KeyEvent) -> Option<Action> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::CONTROL, KeyCode::Char('r')) | (_, KeyCode::F(5)) => {
+            Some(Action::FetchBrokers)
+        }
+        _ => None,
+    }
+}
+
+fn logs_key(key: KeyEvent) -> Option<Action> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Char('c')) => Some(Action::ClearLogs),
+        (KeyModifiers::NONE, KeyCode::Char('f') | KeyCode::Char('/')) => {
+            Some(Action::CycleLogFilter)
+        }
+        _ => None,
     }
 }
 

@@ -41,7 +41,6 @@ impl MessageBrowserScreen {
             .direction(Direction::Horizontal)
             .constraints([
                 Constraint::Min(30),      // Topic name
-                Constraint::Length(15),   // Consuming status
                 Constraint::Length(15),   // Message count
             ])
             .split(inner);
@@ -51,21 +50,12 @@ impl MessageBrowserScreen {
         let topic_widget = Paragraph::new(topic_text).style(THEME.title_style());
         frame.render_widget(topic_widget, chunks[0]);
 
-        // Consuming status
-        let status = if state.messages_state.consumer_running {
-            Span::styled(" Live", THEME.success_style())
-        } else {
-            Span::styled(" Paused", THEME.muted_style())
-        };
-        let status_widget = Paragraph::new(status);
-        frame.render_widget(status_widget, chunks[1]);
-
         // Message count
         let count = format!("{} msgs ", state.messages_state.messages.len());
         let count_widget = Paragraph::new(count)
             .style(THEME.muted_style())
             .alignment(Alignment::Right);
-        frame.render_widget(count_widget, chunks[2]);
+        frame.render_widget(count_widget, chunks[1]);
     }
 
     fn render_list(frame: &mut Frame, area: Rect, state: &AppState) {

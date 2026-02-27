@@ -9,6 +9,13 @@ use super::super::update::toast;
 
 /// Handle topic actions.
 pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
+    handle_topic_list(state, action)
+        .or_else(|| handle_topic_detail(state, action))
+        .or_else(|| handle_topic_ops(state, action))
+}
+
+/// Handle topic list actions: fetch, filter, sort, create, delete.
+fn handle_topic_list(state: &mut AppState, action: &Action) -> Option<Command> {
     match action {
         Action::FetchTopics => {
             state.topics_state.loading = true;
@@ -103,13 +110,20 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             Some(Command::None)
         }
 
+        _ => None,
+    }
+}
+
+/// Handle topic detail and messages view actions.
+fn handle_topic_detail(state: &mut AppState, action: &Action) -> Option<Command> {
+    match action {
         Action::RequestViewTopicDetails => {
             state
                 .topics_state
                 .selected_topic()
                 .map(|t| t.name.clone())
                 .map(|n| {
-                    state.screen_history.push(state.active_screen.clone());
+                    state.push_screen();
                     state.topics_state.current_detail = None;
                     state.topics_state.detail_tab = TopicDetailTab::default();
                     state.active_screen = Screen::TopicDetails {
@@ -121,7 +135,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
         }
 
         Action::ViewTopicDetails(name) => {
-            state.screen_history.push(state.active_screen.clone());
+            state.push_screen();
             state.topics_state.current_detail = None;
             state.topics_state.detail_tab = TopicDetailTab::default();
             state.active_screen = Screen::TopicDetails {
@@ -149,7 +163,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
         }
 
         Action::ViewTopicMessages(name) => {
-            state.screen_history.push(state.active_screen.clone());
+            state.push_screen();
             state.messages_state.current_topic = Some(name.clone());
             state.messages_state.messages.clear();
             state.messages_state.selected_index = 0;
@@ -164,6 +178,13 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             })
         }
 
+        _ => None,
+    }
+}
+
+/// Handle topic management actions: partitions, config, purge, form updates.
+fn handle_topic_ops(state: &mut AppState, action: &Action) -> Option<Command> {
+    match action {
         Action::AddPartitions { topic, new_count } => Some(Command::AddTopicPartitions {
             topic: topic.clone(),
             new_count: *new_count,

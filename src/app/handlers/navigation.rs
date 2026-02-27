@@ -10,7 +10,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             if &state.active_screen == screen {
                 return Some(Command::None);
             }
-            state.screen_history.push(state.active_screen.clone());
+            state.push_screen();
             state.active_screen = screen.clone();
             Some(match screen {
                 Screen::Topics => Command::FetchTopicList,
@@ -157,7 +157,7 @@ fn handle_select(state: &mut AppState) -> Command {
         Screen::Topics => {
             let name = state.topics_state.selected_topic().map(|t| t.name.clone());
             name.map(|n| {
-                state.screen_history.push(state.active_screen.clone());
+                state.push_screen();
                 state.messages_state.current_topic = Some(n.clone());
                 state.messages_state.messages.clear();
                 state.messages_state.selected_index = 0;
@@ -181,7 +181,7 @@ fn handle_select(state: &mut AppState) -> Command {
                 .selected_group()
                 .map(|g| g.group_id.clone());
             id.map(|i| {
-                state.screen_history.push(state.active_screen.clone());
+                state.push_screen();
                 state.consumer_groups_state.current_detail = None;
                 state.consumer_groups_state.detail_tab = Default::default();
                 state.active_screen = Screen::ConsumerGroupDetails { group_id: i.clone() };
