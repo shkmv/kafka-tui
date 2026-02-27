@@ -45,8 +45,12 @@ impl Header {
         // Connection status
         let (status_text, status_style) = match &state.connection.status {
             ConnectionStatus::Connected => ("Connected".to_string(), THEME.status_connected()),
-            ConnectionStatus::Connecting => ("Connecting...".to_string(), THEME.status_connecting()),
-            ConnectionStatus::Disconnected => ("Disconnected".to_string(), THEME.status_disconnected()),
+            ConnectionStatus::Connecting => {
+                ("Connecting...".to_string(), THEME.status_connecting())
+            }
+            ConnectionStatus::Disconnected => {
+                ("Disconnected".to_string(), THEME.status_disconnected())
+            }
             ConnectionStatus::Error(e) => {
                 let msg = if e.len() > 15 {
                     format!("Error: {}...", &e[..12])

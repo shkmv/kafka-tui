@@ -168,8 +168,10 @@ impl TopicsState {
         if self.filter.is_empty() {
             self.topics.iter().collect()
         } else {
-            let f = self.filter.to_lowercase();
-            self.topics.iter().filter(|t| t.name.to_lowercase().contains(&f)).collect()
+            let filter_lower = self.filter.to_lowercase();
+            self.topics.iter()
+                .filter(|t| t.name.to_lowercase().contains(&filter_lower))
+                .collect()
         }
     }
 
@@ -181,7 +183,16 @@ impl TopicsState {
 impl Navigable for TopicsState {
     fn selected_index(&self) -> usize { self.selected_index }
     fn set_selected_index(&mut self, index: usize) { self.selected_index = index; }
-    fn item_count(&self) -> usize { self.filtered_topics().len() }
+    fn item_count(&self) -> usize {
+        if self.filter.is_empty() {
+            self.topics.len()
+        } else {
+            let filter_lower = self.filter.to_lowercase();
+            self.topics.iter()
+                .filter(|t| t.name.to_lowercase().contains(&filter_lower))
+                .count()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -293,8 +304,10 @@ impl ConsumerGroupsState {
         if self.filter.is_empty() {
             self.groups.iter().collect()
         } else {
-            let f = self.filter.to_lowercase();
-            self.groups.iter().filter(|g| g.group_id.to_lowercase().contains(&f)).collect()
+            let filter_lower = self.filter.to_lowercase();
+            self.groups.iter()
+                .filter(|g| g.group_id.to_lowercase().contains(&filter_lower))
+                .collect()
         }
     }
 
@@ -306,7 +319,16 @@ impl ConsumerGroupsState {
 impl Navigable for ConsumerGroupsState {
     fn selected_index(&self) -> usize { self.selected_index }
     fn set_selected_index(&mut self, index: usize) { self.selected_index = index; }
-    fn item_count(&self) -> usize { self.filtered_groups().len() }
+    fn item_count(&self) -> usize {
+        if self.filter.is_empty() {
+            self.groups.len()
+        } else {
+            let filter_lower = self.filter.to_lowercase();
+            self.groups.iter()
+                .filter(|g| g.group_id.to_lowercase().contains(&filter_lower))
+                .count()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -513,7 +535,9 @@ pub enum SidebarItem {
 }
 
 impl SidebarItem {
-    pub const ALL: [SidebarItem; 4] = [Self::Topics, Self::ConsumerGroups, Self::Brokers, Self::Logs];
+    pub const ALL: [SidebarItem; 4] = [
+        Self::Topics, Self::ConsumerGroups, Self::Brokers, Self::Logs,
+    ];
 
     pub fn to_screen(&self) -> Screen {
         match self {
@@ -754,5 +778,237 @@ impl PurgeTopicFormState {
             offset: String::new(),
             purge_all: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_topic(name: &str) -> TopicInfo {
+        TopicInfo {
+            name: name.to_string(),
+            partition_count: 3,
+            replication_factor: 1,
+            message_count: None,
+            is_internal: false,
+        }
+    }
+
+    // --- Navigable trait ---
+
+    #[test]
+    fn navigable_nav_up_at_zero() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a"), make_topic("b")];
+        state.selected_index = 0;
+        state.nav_up();
+        assert_eq!(state.selected_index, 0);
+    }
+
+    #[test]
+    fn navigable_nav_up_decrements() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a"), make_topic("b")];
+        state.selected_index = 1;
+        state.nav_up();
+        assert_eq!(state.selected_index, 0);
+    }
+
+    #[test]
+    fn navigable_nav_down_increments() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a"), make_topic("b")];
+        state.selected_index = 0;
+        state.nav_down();
+        assert_eq!(state.selected_index, 1);
+    }
+
+    #[test]
+    fn navigable_nav_down_at_end() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a"), make_topic("b")];
+        state.selected_index = 1;
+        state.nav_down();
+        assert_eq!(state.selected_index, 1);
+    }
+
+    #[test]
+    fn navigable_nav_down_empty_list() {
+        let mut state = TopicsState::default();
+        state.nav_down();
+        assert_eq!(state.selected_index, 0);
+    }
+
+    #[test]
+    fn navigable_nav_to_clamps() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a"), make_topic("b")];
+        state.nav_to(100);
+        assert_eq!(state.selected_index, 1);
+    }
+
+    #[test]
+    fn navigable_nav_to_exact() {
+        let mut state = TopicsState::default();
+        state.topics = vec![
+            make_topic("a"), make_topic("b"), make_topic("c"),
+        ];
+        state.nav_to(2);
+        assert_eq!(state.selected_index, 2);
+    }
+
+    // --- TopicsState filtering ---
+
+    #[test]
+    fn filtered_topics_no_filter() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a"), make_topic("b")];
+        assert_eq!(state.filtered_topics().len(), 2);
+    }
+
+    #[test]
+    fn filtered_topics_with_filter() {
+        let mut state = TopicsState::default();
+        state.topics = vec![
+            make_topic("orders"),
+            make_topic("payments"),
+            make_topic("order-events"),
+        ];
+        state.filter = "order".to_string();
+        assert_eq!(state.filtered_topics().len(), 2);
+    }
+
+    #[test]
+    fn filtered_topics_case_insensitive() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("MyTopic")];
+        state.filter = "mytopic".to_string();
+        assert_eq!(state.filtered_topics().len(), 1);
+    }
+
+    #[test]
+    fn filtered_topics_no_matches() {
+        let mut state = TopicsState::default();
+        state.topics = vec![make_topic("a")];
+        state.filter = "zzz".to_string();
+        assert_eq!(state.filtered_topics().len(), 0);
+    }
+
+    #[test]
+    fn item_count_matches_filtered_topics() {
+        let mut state = TopicsState::default();
+        state.topics = vec![
+            make_topic("orders"),
+            make_topic("payments"),
+            make_topic("order-events"),
+        ];
+        state.filter = "order".to_string();
+        assert_eq!(state.item_count(), state.filtered_topics().len());
+    }
+
+    #[test]
+    fn selected_topic_respects_filter() {
+        let mut state = TopicsState::default();
+        state.topics = vec![
+            make_topic("aaa"),
+            make_topic("bbb"),
+            make_topic("abc"),
+        ];
+        state.filter = "b".to_string();
+        state.selected_index = 0;
+        assert_eq!(
+            state.selected_topic().unwrap().name,
+            "bbb"
+        );
+        state.selected_index = 1;
+        assert_eq!(
+            state.selected_topic().unwrap().name,
+            "abc"
+        );
+    }
+
+    // --- push_screen ---
+
+    #[test]
+    fn push_screen_adds_to_history() {
+        let mut state = AppState::default();
+        state.active_screen = Screen::Topics;
+        state.push_screen();
+        assert_eq!(state.screen_history.len(), 1);
+        assert_eq!(state.screen_history[0], Screen::Topics);
+    }
+
+    #[test]
+    fn push_screen_respects_max_history() {
+        let mut state = AppState::default();
+        for i in 0..MAX_SCREEN_HISTORY + 10 {
+            state.active_screen = Screen::TopicDetails {
+                topic_name: format!("t{}", i),
+            };
+            state.push_screen();
+        }
+        assert_eq!(state.screen_history.len(), MAX_SCREEN_HISTORY);
+    }
+
+    // --- LogsState ---
+
+    #[test]
+    fn logs_add_respects_max() {
+        let mut logs = LogsState::default();
+        for i in 0..MAX_LOG_ENTRIES + 5 {
+            logs.add(Level::Info, format!("msg {}", i));
+        }
+        assert_eq!(logs.entries.len(), MAX_LOG_ENTRIES);
+    }
+
+    #[test]
+    fn logs_clear_resets() {
+        let mut logs = LogsState::default();
+        logs.add(Level::Info, "test".into());
+        logs.selected_index = 1;
+        logs.clear();
+        assert_eq!(logs.entries.len(), 0);
+        assert_eq!(logs.selected_index, 0);
+    }
+
+    #[test]
+    fn logs_filtered_by_level() {
+        let mut logs = LogsState::default();
+        logs.add(Level::Info, "info".into());
+        logs.add(Level::Error, "error".into());
+        logs.add(Level::Info, "info2".into());
+        logs.filter_level = Some(Level::Error);
+        assert_eq!(logs.filtered_entries().len(), 1);
+    }
+
+    // --- SidebarItem cycling ---
+
+    #[test]
+    fn sidebar_next_cycles() {
+        assert_eq!(SidebarItem::Topics.next(), SidebarItem::ConsumerGroups);
+        assert_eq!(SidebarItem::Logs.next(), SidebarItem::Topics);
+    }
+
+    #[test]
+    fn sidebar_prev_cycles() {
+        assert_eq!(SidebarItem::Topics.prev(), SidebarItem::Logs);
+        assert_eq!(SidebarItem::ConsumerGroups.prev(), SidebarItem::Topics);
+    }
+
+    // --- AuthType cycling ---
+
+    #[test]
+    fn auth_type_next_cycles() {
+        assert_eq!(AuthType::None.next(), AuthType::SaslPlain);
+        assert_eq!(AuthType::SaslScram512.next(), AuthType::None);
+    }
+
+    #[test]
+    fn auth_type_requires_credentials() {
+        assert!(!AuthType::None.requires_credentials());
+        assert!(AuthType::SaslPlain.requires_credentials());
+        assert!(AuthType::SaslScram256.requires_credentials());
+        assert!(AuthType::SaslScram512.requires_credentials());
     }
 }

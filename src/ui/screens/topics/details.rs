@@ -81,9 +81,11 @@ impl TopicDetailsScreen {
                 Cell::from(format!(" {}", p.id)).style(THEME.partition_style()),
                 Cell::from(p.leader.to_string()),
                 Cell::from(format!("[{}]", replicas)),
-                Cell::from(format!("[{}]", isr)).style(
-                    if p.isr.len() < p.replicas.len() { THEME.warning_style() } else { THEME.normal_style() }
-                ),
+                Cell::from(format!("[{}]", isr)).style(if p.isr.len() < p.replicas.len() {
+                    THEME.warning_style()
+                } else {
+                    THEME.normal_style()
+                }),
                 Cell::from(format_number(p.low_watermark)).style(THEME.offset_style()),
                 Cell::from(format_number(p.high_watermark)).style(THEME.offset_style()),
                 Cell::from(format_number(msg_count)).style(THEME.info_style()),

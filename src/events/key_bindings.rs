@@ -11,10 +11,18 @@ pub fn global_key_binding(key: KeyEvent) -> Option<Action> {
         (KeyModifiers::NONE, KeyCode::Tab) => Some(Action::FocusContent),
         (KeyModifiers::SHIFT, KeyCode::BackTab) => Some(Action::FocusSidebar),
         (KeyModifiers::NONE, KeyCode::Esc) => Some(Action::GoBack),
-        (KeyModifiers::NONE, KeyCode::Char('1')) => Some(Action::SelectSidebarItem(SidebarItem::Topics)),
-        (KeyModifiers::NONE, KeyCode::Char('2')) => Some(Action::SelectSidebarItem(SidebarItem::ConsumerGroups)),
-        (KeyModifiers::NONE, KeyCode::Char('3')) => Some(Action::SelectSidebarItem(SidebarItem::Brokers)),
-        (KeyModifiers::NONE, KeyCode::Char('4')) => Some(Action::SelectSidebarItem(SidebarItem::Logs)),
+        (KeyModifiers::NONE, KeyCode::Char('1')) => {
+            Some(Action::SelectSidebarItem(SidebarItem::Topics))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('2')) => {
+            Some(Action::SelectSidebarItem(SidebarItem::ConsumerGroups))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('3')) => {
+            Some(Action::SelectSidebarItem(SidebarItem::Brokers))
+        }
+        (KeyModifiers::NONE, KeyCode::Char('4')) => {
+            Some(Action::SelectSidebarItem(SidebarItem::Logs))
+        }
         _ => None,
     }
 }
@@ -35,72 +43,97 @@ pub fn modal_key_binding(key: KeyEvent, modal: &ModalType) -> Option<Action> {
             KeyCode::Enter => Some(Action::ModalConfirm),
             KeyCode::Esc => Some(Action::ModalCancel),
             KeyCode::Char(c) => Some(Action::UpdateModalInput(format!("{}{}", value, c))),
-            KeyCode::Backspace => Some(Action::UpdateModalInput(value[..value.len().saturating_sub(1)].into())),
+            KeyCode::Backspace => {
+                Some(Action::UpdateModalInput(value[..value.len().saturating_sub(1)].into()))
+            }
             _ => None,
         },
-        ModalType::ConnectionForm(f) => connection_form_key(key, f),
-        ModalType::TopicCreateForm(f) => topic_form_key(key, f),
-        ModalType::ProduceForm(f) => produce_form_key(key, f),
-        ModalType::AddPartitionsForm(f) => add_partitions_form_key(key, f),
-        ModalType::AlterConfigForm(f) => alter_config_form_key(key, f),
-        ModalType::PurgeTopicForm(f) => purge_topic_form_key(key, f),
+        ModalType::ConnectionForm(form) => connection_form_key(key, form),
+        ModalType::TopicCreateForm(form) => topic_form_key(key, form),
+        ModalType::ProduceForm(form) => produce_form_key(key, form),
+        ModalType::AddPartitionsForm(form) => add_partitions_form_key(key, form),
+        ModalType::AlterConfigForm(form) => alter_config_form_key(key, form),
+        ModalType::PurgeTopicForm(form) => purge_topic_form_key(key, form),
     }
 }
 
-fn connection_form_key(key: KeyEvent, f: &ConnectionFormState) -> Option<Action> {
-    let mut s = f.clone();
+fn connection_form_key(key: KeyEvent, form: &ConnectionFormState) -> Option<Action> {
+    let mut updated = form.clone();
     match key.code {
         KeyCode::Esc => return Some(Action::ModalCancel),
         KeyCode::Enter => {
-            let ok = !f.name.is_empty() && !f.brokers.is_empty()
-                && (!f.auth_type.requires_credentials() || (!f.username.is_empty() && !f.password.is_empty()));
+            let ok = !form.name.is_empty() && !form.brokers.is_empty()
+                && (!form.auth_type.requires_credentials()
+                    || (!form.username.is_empty() && !form.password.is_empty()));
             return ok.then_some(Action::ModalConfirm);
         }
-        KeyCode::Tab | KeyCode::Down => s.focused_field = conn_next(&f.focused_field, &f.auth_type),
-        KeyCode::BackTab | KeyCode::Up => s.focused_field = conn_prev(&f.focused_field, &f.auth_type),
-        KeyCode::Left if f.focused_field == ConnectionFormField::AuthType => {
-            s.auth_type = f.auth_type.prev();
-            if !s.auth_type.requires_credentials() { s.username.clear(); s.password.clear(); }
+        KeyCode::Tab | KeyCode::Down => {
+            updated.focused_field = conn_next(&form.focused_field, &form.auth_type);
         }
-        KeyCode::Right if f.focused_field == ConnectionFormField::AuthType => {
-            s.auth_type = f.auth_type.next();
-            if !s.auth_type.requires_credentials() { s.username.clear(); s.password.clear(); }
+        KeyCode::BackTab | KeyCode::Up => {
+            updated.focused_field = conn_prev(&form.focused_field, &form.auth_type);
         }
-        KeyCode::Char(c) => match f.focused_field {
-            ConnectionFormField::Name => s.name.push(c),
-            ConnectionFormField::Brokers => s.brokers.push(c),
-            ConnectionFormField::ConsumerGroup => s.consumer_group.push(c),
-            ConnectionFormField::Username => s.username.push(c),
-            ConnectionFormField::Password => s.password.push(c),
+        KeyCode::Left if form.focused_field == ConnectionFormField::AuthType => {
+            updated.auth_type = form.auth_type.prev();
+            if !updated.auth_type.requires_credentials() {
+                updated.username.clear();
+                updated.password.clear();
+            }
+        }
+        KeyCode::Right if form.focused_field == ConnectionFormField::AuthType => {
+            updated.auth_type = form.auth_type.next();
+            if !updated.auth_type.requires_credentials() {
+                updated.username.clear();
+                updated.password.clear();
+            }
+        }
+        KeyCode::Char(c) => match form.focused_field {
+            ConnectionFormField::Name => updated.name.push(c),
+            ConnectionFormField::Brokers => updated.brokers.push(c),
+            ConnectionFormField::ConsumerGroup => updated.consumer_group.push(c),
+            ConnectionFormField::Username => updated.username.push(c),
+            ConnectionFormField::Password => updated.password.push(c),
             _ => return None,
         },
-        KeyCode::Backspace => match f.focused_field {
-            ConnectionFormField::Name => { s.name.pop(); }
-            ConnectionFormField::Brokers => { s.brokers.pop(); }
-            ConnectionFormField::ConsumerGroup => { s.consumer_group.pop(); }
-            ConnectionFormField::Username => { s.username.pop(); }
-            ConnectionFormField::Password => { s.password.pop(); }
+        KeyCode::Backspace => match form.focused_field {
+            ConnectionFormField::Name => { updated.name.pop(); }
+            ConnectionFormField::Brokers => { updated.brokers.pop(); }
+            ConnectionFormField::ConsumerGroup => { updated.consumer_group.pop(); }
+            ConnectionFormField::Username => { updated.username.pop(); }
+            ConnectionFormField::Password => { updated.password.pop(); }
             _ => return None,
         },
         _ => return None,
     }
-    Some(Action::UpdateConnectionForm(s))
+    Some(Action::UpdateConnectionForm(updated))
 }
 
-fn conn_next(f: &ConnectionFormField, auth: &AuthType) -> ConnectionFormField {
-    match f {
+fn conn_next(field: &ConnectionFormField, auth: &AuthType) -> ConnectionFormField {
+    match field {
         ConnectionFormField::Name => ConnectionFormField::Brokers,
         ConnectionFormField::Brokers => ConnectionFormField::ConsumerGroup,
         ConnectionFormField::ConsumerGroup => ConnectionFormField::AuthType,
-        ConnectionFormField::AuthType => if auth.requires_credentials() { ConnectionFormField::Username } else { ConnectionFormField::Name },
+        ConnectionFormField::AuthType => {
+            if auth.requires_credentials() {
+                ConnectionFormField::Username
+            } else {
+                ConnectionFormField::Name
+            }
+        }
         ConnectionFormField::Username => ConnectionFormField::Password,
         ConnectionFormField::Password => ConnectionFormField::Name,
     }
 }
 
-fn conn_prev(f: &ConnectionFormField, auth: &AuthType) -> ConnectionFormField {
-    match f {
-        ConnectionFormField::Name => if auth.requires_credentials() { ConnectionFormField::Password } else { ConnectionFormField::AuthType },
+fn conn_prev(field: &ConnectionFormField, auth: &AuthType) -> ConnectionFormField {
+    match field {
+        ConnectionFormField::Name => {
+            if auth.requires_credentials() {
+                ConnectionFormField::Password
+            } else {
+                ConnectionFormField::AuthType
+            }
+        }
         ConnectionFormField::Brokers => ConnectionFormField::Name,
         ConnectionFormField::ConsumerGroup => ConnectionFormField::Brokers,
         ConnectionFormField::AuthType => ConnectionFormField::ConsumerGroup,
@@ -109,129 +142,137 @@ fn conn_prev(f: &ConnectionFormField, auth: &AuthType) -> ConnectionFormField {
     }
 }
 
-fn topic_form_key(key: KeyEvent, f: &TopicCreateFormState) -> Option<Action> {
-    let mut s = f.clone();
+fn topic_form_key(key: KeyEvent, form: &TopicCreateFormState) -> Option<Action> {
+    let mut updated = form.clone();
     match key.code {
         KeyCode::Esc => return Some(Action::ModalCancel),
-        KeyCode::Enter => return (!f.name.is_empty()).then_some(Action::ModalConfirm),
-        KeyCode::Tab | KeyCode::Down => s.focused_field = match f.focused_field {
+        KeyCode::Enter => return (!form.name.is_empty()).then_some(Action::ModalConfirm),
+        KeyCode::Tab | KeyCode::Down => updated.focused_field = match form.focused_field {
             TopicCreateFormField::Name => TopicCreateFormField::Partitions,
             TopicCreateFormField::Partitions => TopicCreateFormField::ReplicationFactor,
             TopicCreateFormField::ReplicationFactor => TopicCreateFormField::Name,
         },
-        KeyCode::BackTab | KeyCode::Up => s.focused_field = match f.focused_field {
+        KeyCode::BackTab | KeyCode::Up => updated.focused_field = match form.focused_field {
             TopicCreateFormField::Name => TopicCreateFormField::ReplicationFactor,
             TopicCreateFormField::Partitions => TopicCreateFormField::Name,
             TopicCreateFormField::ReplicationFactor => TopicCreateFormField::Partitions,
         },
-        KeyCode::Char(c) => match f.focused_field {
-            TopicCreateFormField::Name => s.name.push(c),
-            TopicCreateFormField::Partitions if c.is_ascii_digit() => s.partitions.push(c),
-            TopicCreateFormField::ReplicationFactor if c.is_ascii_digit() => s.replication_factor.push(c),
+        KeyCode::Char(c) => match form.focused_field {
+            TopicCreateFormField::Name => updated.name.push(c),
+            TopicCreateFormField::Partitions if c.is_ascii_digit() => updated.partitions.push(c),
+            TopicCreateFormField::ReplicationFactor if c.is_ascii_digit() => {
+                updated.replication_factor.push(c);
+            }
             _ => return None,
         },
-        KeyCode::Backspace => match f.focused_field {
-            TopicCreateFormField::Name => { s.name.pop(); }
-            TopicCreateFormField::Partitions => { s.partitions.pop(); }
-            TopicCreateFormField::ReplicationFactor => { s.replication_factor.pop(); }
+        KeyCode::Backspace => match form.focused_field {
+            TopicCreateFormField::Name => { updated.name.pop(); }
+            TopicCreateFormField::Partitions => { updated.partitions.pop(); }
+            TopicCreateFormField::ReplicationFactor => { updated.replication_factor.pop(); }
         },
         _ => return None,
     }
-    Some(Action::UpdateTopicCreateForm(s))
+    Some(Action::UpdateTopicCreateForm(updated))
 }
 
-fn produce_form_key(key: KeyEvent, f: &ProduceFormState) -> Option<Action> {
-    let mut s = f.clone();
+fn produce_form_key(key: KeyEvent, form: &ProduceFormState) -> Option<Action> {
+    let mut updated = form.clone();
     match key.code {
         KeyCode::Esc => return Some(Action::ModalCancel),
-        KeyCode::Enter => return (!f.value.is_empty()).then_some(Action::ModalConfirm),
+        KeyCode::Enter => return (!form.value.is_empty()).then_some(Action::ModalConfirm),
         KeyCode::Tab | KeyCode::Down | KeyCode::Up | KeyCode::BackTab => {
-            s.focused_field = match f.focused_field {
+            updated.focused_field = match form.focused_field {
                 ProduceFormField::Key => ProduceFormField::Value,
                 ProduceFormField::Value => ProduceFormField::Key,
             };
         }
-        KeyCode::Char(c) => match f.focused_field {
-            ProduceFormField::Key => s.key.push(c),
-            ProduceFormField::Value => s.value.push(c),
+        KeyCode::Char(c) => match form.focused_field {
+            ProduceFormField::Key => updated.key.push(c),
+            ProduceFormField::Value => updated.value.push(c),
         },
-        KeyCode::Backspace => match f.focused_field {
-            ProduceFormField::Key => { s.key.pop(); }
-            ProduceFormField::Value => { s.value.pop(); }
+        KeyCode::Backspace => match form.focused_field {
+            ProduceFormField::Key => { updated.key.pop(); }
+            ProduceFormField::Value => { updated.value.pop(); }
         },
         _ => return None,
     }
-    Some(Action::UpdateProduceForm(s))
+    Some(Action::UpdateProduceForm(updated))
 }
 
-fn add_partitions_form_key(key: KeyEvent, f: &AddPartitionsFormState) -> Option<Action> {
-    let mut s = f.clone();
+fn add_partitions_form_key(key: KeyEvent, form: &AddPartitionsFormState) -> Option<Action> {
+    let mut updated = form.clone();
     match key.code {
         KeyCode::Esc => return Some(Action::ModalCancel),
         KeyCode::Enter => {
-            let new_count: i32 = f.new_count.parse().unwrap_or(0);
-            return (new_count > f.current_count).then_some(Action::ModalConfirm);
+            let new_count: i32 = form.new_count.parse().unwrap_or(0);
+            return (new_count > form.current_count).then_some(Action::ModalConfirm);
         }
-        KeyCode::Char(c) if c.is_ascii_digit() => s.new_count.push(c),
-        KeyCode::Backspace => { s.new_count.pop(); }
+        KeyCode::Char(c) if c.is_ascii_digit() => updated.new_count.push(c),
+        KeyCode::Backspace => { updated.new_count.pop(); }
         _ => return None,
     }
-    Some(Action::UpdateAddPartitionsForm(s))
+    Some(Action::UpdateAddPartitionsForm(updated))
 }
 
-fn alter_config_form_key(key: KeyEvent, f: &AlterConfigFormState) -> Option<Action> {
-    let mut s = f.clone();
+fn alter_config_form_key(key: KeyEvent, form: &AlterConfigFormState) -> Option<Action> {
+    let mut updated = form.clone();
 
-    if s.editing {
+    if updated.editing {
         match key.code {
             KeyCode::Enter => {
-                if let Some((_, v, m)) = s.configs.get_mut(s.selected_index) {
-                    *v = std::mem::take(&mut s.edit_value);
-                    *m = true;
+                if let Some((_, val, modified)) = updated.configs.get_mut(updated.selected_index) {
+                    *val = std::mem::take(&mut updated.edit_value);
+                    *modified = true;
                 }
-                s.editing = false;
+                updated.editing = false;
             }
-            KeyCode::Esc => { s.editing = false; s.edit_value.clear(); }
-            KeyCode::Char(c) => s.edit_value.push(c),
-            KeyCode::Backspace => { s.edit_value.pop(); }
+            KeyCode::Esc => { updated.editing = false; updated.edit_value.clear(); }
+            KeyCode::Char(c) => updated.edit_value.push(c),
+            KeyCode::Backspace => { updated.edit_value.pop(); }
             _ => return None,
         }
     } else {
         match key.code {
             KeyCode::Esc => return Some(Action::ModalCancel),
             KeyCode::Enter => {
-                if s.configs.iter().any(|(_, _, m)| *m) {
+                if updated.configs.iter().any(|(_, _, modified)| *modified) {
                     return Some(Action::ModalConfirm);
                 }
                 return None;
             }
-            KeyCode::Up | KeyCode::Char('k') => s.selected_index = s.selected_index.saturating_sub(1),
+            KeyCode::Up | KeyCode::Char('k') => {
+                updated.selected_index = updated.selected_index.saturating_sub(1);
+            }
             KeyCode::Down | KeyCode::Char('j') => {
-                if s.selected_index + 1 < s.configs.len() { s.selected_index += 1; }
+                if updated.selected_index + 1 < updated.configs.len() {
+                    updated.selected_index += 1;
+                }
             }
             KeyCode::Char('e') => {
-                if let Some((_, v, _)) = s.configs.get(s.selected_index) {
-                    s.editing = true;
-                    s.edit_value = v.clone();
+                if let Some((_, val, _)) = updated.configs.get(updated.selected_index) {
+                    updated.editing = true;
+                    updated.edit_value = val.clone();
                 }
             }
             _ => return None,
         }
     }
-    Some(Action::UpdateAlterConfigForm(s))
+    Some(Action::UpdateAlterConfigForm(updated))
 }
 
-fn purge_topic_form_key(key: KeyEvent, f: &PurgeTopicFormState) -> Option<Action> {
-    let mut s = f.clone();
+fn purge_topic_form_key(key: KeyEvent, form: &PurgeTopicFormState) -> Option<Action> {
+    let mut updated = form.clone();
     match key.code {
         KeyCode::Esc => return Some(Action::ModalCancel),
         KeyCode::Enter => return Some(Action::ModalConfirm),
-        KeyCode::Tab | KeyCode::Up | KeyCode::Down | KeyCode::Char(' ') => s.purge_all = !s.purge_all,
-        KeyCode::Char(c) if !s.purge_all && c.is_ascii_digit() => s.offset.push(c),
-        KeyCode::Backspace if !s.purge_all => { s.offset.pop(); }
+        KeyCode::Tab | KeyCode::Up | KeyCode::Down | KeyCode::Char(' ') => {
+            updated.purge_all = !updated.purge_all;
+        }
+        KeyCode::Char(c) if !updated.purge_all && c.is_ascii_digit() => updated.offset.push(c),
+        KeyCode::Backspace if !updated.purge_all => { updated.offset.pop(); }
         _ => return None,
     }
-    Some(Action::UpdatePurgeTopicForm(s))
+    Some(Action::UpdatePurgeTopicForm(updated))
 }
 
 pub fn screen_key_binding(screen: &Screen, key: KeyEvent, sidebar_focused: bool) -> Option<Action> {
@@ -275,7 +316,9 @@ fn screen_specific_key(screen: &Screen, key: KeyEvent) -> Option<Action> {
 fn welcome_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Enter => Some(Action::Select),
-        KeyCode::Char('n') => Some(Action::ShowModal(ModalType::ConnectionForm(Default::default()))),
+        KeyCode::Char('n') => {
+            Some(Action::ShowModal(ModalType::ConnectionForm(Default::default())))
+        }
         KeyCode::Char('d') => Some(Action::RequestDeleteConnection),
         _ => None,
     }
@@ -388,16 +431,211 @@ fn logs_key(key: KeyEvent) -> Option<Action> {
 }
 
 pub fn get_help_text(screen: &Screen) -> Vec<(&'static str, &'static str)> {
-    let mut h = vec![("q", "Quit"), ("?", "Help"), ("Tab", "Switch"), ("Esc", "Back")];
-    h.extend(match screen {
+    let mut help_items = vec![
+        ("q", "Quit"), ("?", "Help"), ("Tab", "Switch"), ("Esc", "Back"),
+    ];
+    help_items.extend(match screen {
         Screen::Welcome => vec![("Enter", "Connect"), ("n", "New"), ("d", "Delete")],
-        Screen::Topics => vec![("j/k", "Nav"), ("m", "Messages"), ("i", "Details"), ("n", "New"), ("/", "Filter")],
-        Screen::Messages { .. } => vec![("j/k", "Nav"), ("v", "Detail"), ("p", "Produce"), ("F5", "Refresh")],
-        Screen::ConsumerGroups => vec![("j/k", "Nav"), ("Enter", "Details"), ("/", "Filter"), ("F5", "Refresh")],
-        Screen::TopicDetails { .. } => vec![("Tab", "Switch"), ("m", "Messages"), ("d", "Delete"), ("p", "Add Parts"), ("e", "Config"), ("x", "Purge")],
+        Screen::Topics => vec![
+            ("j/k", "Nav"), ("m", "Messages"), ("i", "Details"),
+            ("n", "New"), ("/", "Filter"),
+        ],
+        Screen::Messages { .. } => vec![
+            ("j/k", "Nav"), ("v", "Detail"), ("p", "Produce"), ("F5", "Refresh"),
+        ],
+        Screen::ConsumerGroups => vec![
+            ("j/k", "Nav"), ("Enter", "Details"), ("/", "Filter"), ("F5", "Refresh"),
+        ],
+        Screen::TopicDetails { .. } => vec![
+            ("Tab", "Switch"), ("m", "Messages"), ("d", "Delete"),
+            ("p", "Add Parts"), ("e", "Config"), ("x", "Purge"),
+        ],
         Screen::ConsumerGroupDetails { .. } => vec![("Tab", "Switch"), ("F5", "Refresh")],
         Screen::Brokers => vec![("F5", "Refresh")],
         Screen::Logs => vec![("j/k", "Nav"), ("c", "Clear"), ("f", "Filter")],
     });
-    h
+    help_items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(ch: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+
+    // --- connection form ---
+
+    #[test]
+    fn connection_form_tab_moves_focus() {
+        let form = ConnectionFormState::default();
+        let result = connection_form_key(key(KeyCode::Tab), &form);
+        match result {
+            Some(Action::UpdateConnectionForm(updated)) => {
+                assert_eq!(
+                    updated.focused_field,
+                    ConnectionFormField::Brokers,
+                );
+            }
+            _ => panic!("expected UpdateConnectionForm"),
+        }
+    }
+
+    #[test]
+    fn connection_form_char_updates_name() {
+        let form = ConnectionFormState {
+            focused_field: ConnectionFormField::Name,
+            name: "te".into(),
+            ..Default::default()
+        };
+        let result = connection_form_key(key(KeyCode::Char('s')), &form);
+        match result {
+            Some(Action::UpdateConnectionForm(updated)) => {
+                assert_eq!(updated.name, "tes");
+            }
+            _ => panic!("expected UpdateConnectionForm"),
+        }
+    }
+
+    #[test]
+    fn connection_form_backspace_deletes() {
+        let form = ConnectionFormState {
+            focused_field: ConnectionFormField::Name,
+            name: "ab".into(),
+            ..Default::default()
+        };
+        let result = connection_form_key(
+            key(KeyCode::Backspace), &form,
+        );
+        match result {
+            Some(Action::UpdateConnectionForm(updated)) => {
+                assert_eq!(updated.name, "a");
+            }
+            _ => panic!("expected UpdateConnectionForm"),
+        }
+    }
+
+    #[test]
+    fn connection_form_enter_requires_fields() {
+        let form = ConnectionFormState::default();
+        let result = connection_form_key(key(KeyCode::Enter), &form);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn connection_form_enter_valid() {
+        let form = ConnectionFormState {
+            name: "test".into(),
+            brokers: "localhost:9092".into(),
+            ..Default::default()
+        };
+        let result = connection_form_key(key(KeyCode::Enter), &form);
+        assert!(matches!(result, Some(Action::ModalConfirm)));
+    }
+
+    // --- topic form ---
+
+    #[test]
+    fn topic_form_enter_requires_name() {
+        let form = TopicCreateFormState::default();
+        let result = topic_form_key(key(KeyCode::Enter), &form);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn topic_form_digit_in_partitions() {
+        let form = TopicCreateFormState {
+            focused_field: TopicCreateFormField::Partitions,
+            partitions: "1".into(),
+            ..Default::default()
+        };
+        let result = topic_form_key(key(KeyCode::Char('2')), &form);
+        match result {
+            Some(Action::UpdateTopicCreateForm(updated)) => {
+                assert_eq!(updated.partitions, "12");
+            }
+            _ => panic!("expected UpdateTopicCreateForm"),
+        }
+    }
+
+    #[test]
+    fn topic_form_rejects_non_digit() {
+        let form = TopicCreateFormState {
+            focused_field: TopicCreateFormField::Partitions,
+            ..Default::default()
+        };
+        let result = topic_form_key(key(KeyCode::Char('a')), &form);
+        assert!(result.is_none());
+    }
+
+    // --- screen key bindings ---
+
+    #[test]
+    fn topics_screen_slash_opens_filter() {
+        let result = screen_specific_key(
+            &Screen::Topics, key(KeyCode::Char('/')),
+        );
+        assert!(matches!(
+            result,
+            Some(Action::ShowModal(ModalType::Input { .. }))
+        ));
+    }
+
+    #[test]
+    fn topics_screen_n_opens_create_form() {
+        let result = screen_specific_key(
+            &Screen::Topics, key(KeyCode::Char('n')),
+        );
+        assert!(matches!(
+            result,
+            Some(Action::ShowModal(ModalType::TopicCreateForm(_)))
+        ));
+    }
+
+    #[test]
+    fn messages_screen_v_toggles_detail() {
+        let result = screen_specific_key(
+            &Screen::Messages { topic_name: "t".into() },
+            key(KeyCode::Char('v')),
+        );
+        assert!(matches!(result, Some(Action::ToggleMessageDetail)));
+    }
+
+    #[test]
+    fn sidebar_up_returns_move_up() {
+        let result = screen_key_binding(
+            &Screen::Topics, key(KeyCode::Up), true,
+        );
+        assert!(matches!(result, Some(Action::MoveUp)));
+    }
+
+    #[test]
+    fn list_nav_page_up() {
+        let result = list_nav_key(key(KeyCode::PageUp));
+        assert!(matches!(result, Some(Action::PageUp)));
+    }
+
+    #[test]
+    fn list_nav_home() {
+        let result = list_nav_key(key(KeyCode::Home));
+        assert!(matches!(result, Some(Action::ScrollToTop)));
+    }
+
+    #[test]
+    fn global_ctrl_c_quits() {
+        let result = global_key_binding(ctrl('c'));
+        assert!(matches!(result, Some(Action::Quit)));
+    }
+
+    #[test]
+    fn global_question_mark_shows_help() {
+        let result = global_key_binding(key(KeyCode::Char('?')));
+        assert!(matches!(result, Some(Action::ShowHelp)));
+    }
 }

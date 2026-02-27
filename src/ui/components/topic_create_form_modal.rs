@@ -49,7 +49,8 @@ impl TopicCreateFormModal {
             "Partitions:", &form_state.partitions, "1", partitions_focused,
         );
 
-        let replication_focused = form_state.focused_field == TopicCreateFormField::ReplicationFactor;
+        let replication_focused =
+            form_state.focused_field == TopicCreateFormField::ReplicationFactor;
         render_labeled_input(
             frame, chunks[6], chunks[7],
             "Replication Factor:", &form_state.replication_factor, "1", replication_focused,

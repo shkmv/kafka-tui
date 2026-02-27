@@ -43,10 +43,16 @@ fn render_content(frame: &mut Frame, area: Rect, state: &AppState) {
     match &state.active_screen {
         Screen::Welcome => WelcomeScreen::render(frame, area, state),
         Screen::Topics => TopicsListScreen::render(frame, area, state),
-        Screen::TopicDetails { topic_name } => TopicDetailsScreen::render(frame, area, state, topic_name),
-        Screen::Messages { topic_name } => MessageBrowserScreen::render(frame, area, state, topic_name),
+        Screen::TopicDetails { topic_name } => {
+            TopicDetailsScreen::render(frame, area, state, topic_name);
+        }
+        Screen::Messages { topic_name } => {
+            MessageBrowserScreen::render(frame, area, state, topic_name);
+        }
         Screen::ConsumerGroups => ConsumerGroupsListScreen::render(frame, area, state),
-        Screen::ConsumerGroupDetails { group_id } => ConsumerGroupDetailsScreen::render(frame, area, state, group_id),
+        Screen::ConsumerGroupDetails { group_id } => {
+            ConsumerGroupDetailsScreen::render(frame, area, state, group_id);
+        }
         Screen::Brokers => BrokersScreen::render(frame, area, state),
         Screen::Logs => LogsScreen::render(frame, area, state),
     }
@@ -60,8 +66,12 @@ fn render_overlays(frame: &mut Frame, state: &AppState) {
 
     if let Some(modal) = &state.ui_state.active_modal {
         match modal {
-            ModalType::Confirm { title, message, .. } => ConfirmModal::render(frame, title, message),
-            ModalType::Input { title, placeholder, value, .. } => InputModal::render(frame, title, placeholder, value),
+            ModalType::Confirm { title, message, .. } => {
+                ConfirmModal::render(frame, title, message);
+            }
+            ModalType::Input { title, placeholder, value, .. } => {
+                InputModal::render(frame, title, placeholder, value);
+            }
             ModalType::ConnectionForm(f) => ConnectionFormModal::render(frame, f),
             ModalType::TopicCreateForm(f) => TopicCreateFormModal::render(frame, f),
             ModalType::ProduceForm(f) => ProduceFormModal::render(frame, f),

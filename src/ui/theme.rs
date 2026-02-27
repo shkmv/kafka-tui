@@ -125,7 +125,8 @@ impl Theme {
 
     pub fn sidebar_item_style(&self, selected: bool, focused: bool) -> Style {
         match (selected, focused) {
-            (true, true) => Style::default().bg(self.accent).fg(self.bg).add_modifier(Modifier::BOLD),
+            (true, true) => Style::default()
+                .bg(self.accent).fg(self.bg).add_modifier(Modifier::BOLD),
             (true, false) => Style::default().bg(self.selection_bg).fg(self.fg),
             _ => Style::default().fg(self.fg),
         }

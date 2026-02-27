@@ -43,8 +43,12 @@ impl ConsumerGroupDetailsScreen {
         match &state.consumer_groups_state.current_detail {
             Some(detail) => {
                 match state.consumer_groups_state.detail_tab {
-                    ConsumerGroupDetailTab::Members => Self::render_members(frame, chunks[1], detail),
-                    ConsumerGroupDetailTab::Offsets => Self::render_offsets(frame, chunks[1], detail),
+                    ConsumerGroupDetailTab::Members => {
+                        Self::render_members(frame, chunks[1], detail);
+                    }
+                    ConsumerGroupDetailTab::Offsets => {
+                        Self::render_offsets(frame, chunks[1], detail);
+                    }
                 }
             }
             None => {

@@ -122,7 +122,10 @@ impl App {
             Command::CreateKafkaTopic { name, partitions, replication_factor } => {
                 self.spawn_kafka(move |c, tx| async move {
                     match c.create_topic(&name, partitions, replication_factor).await {
-                        Ok(_) => send_action(&tx, Action::TopicCreated { name, partitions, replication_factor }),
+                        Ok(_) => send_action(
+                            &tx,
+                            Action::TopicCreated { name, partitions, replication_factor },
+                        ),
                         Err(e) => send_action(&tx, Action::TopicCreateFailed(e.to_string())),
                     }
                 });
@@ -159,7 +162,9 @@ impl App {
                 self.spawn_kafka(|c, tx| async move {
                     match c.list_consumer_groups().await {
                         Ok(g) => send_action(&tx, Action::ConsumerGroupsFetched(g)),
-                        Err(e) => send_action(&tx, Action::ConsumerGroupsFetchFailed(e.to_string())),
+                        Err(e) => {
+                            send_action(&tx, Action::ConsumerGroupsFetchFailed(e.to_string()));
+                        }
                     }
                 });
             }
@@ -168,7 +173,10 @@ impl App {
                 self.spawn_kafka(move |c, tx| async move {
                     match c.get_consumer_group_details(&group_id).await {
                         Ok(d) => send_action(&tx, Action::ConsumerGroupDetailsFetched(d)),
-                        Err(e) => send_action(&tx, Action::ConsumerGroupDetailsFetchFailed(e.to_string())),
+                        Err(e) => send_action(
+                            &tx,
+                            Action::ConsumerGroupDetailsFetchFailed(e.to_string()),
+                        ),
                     }
                 });
             }
@@ -176,7 +184,9 @@ impl App {
             Command::FetchBrokerList => {
                 self.spawn_kafka(|c, tx| async move {
                     match c.list_brokers().await {
-                        Ok((brokers, cluster_id)) => send_action(&tx, Action::BrokersFetched { brokers, cluster_id }),
+                        Ok((brokers, cluster_id)) => {
+                            send_action(&tx, Action::BrokersFetched { brokers, cluster_id });
+                        }
                         Err(e) => send_action(&tx, Action::BrokersFetchFailed(e.to_string())),
                     }
                 });
@@ -186,7 +196,10 @@ impl App {
                 match connections::load_connections() {
                     Ok(p) => self.send(Action::ConnectionsLoaded(p)),
                     Err(e) => {
-                        self.send(Action::ShowToast { message: e.to_string(), level: Level::Error });
+                        self.send(Action::ShowToast {
+                            message: e.to_string(),
+                            level: Level::Error,
+                        });
                         self.send(Action::ConnectionsLoaded(vec![]));
                     }
                 }
@@ -201,7 +214,10 @@ impl App {
             Command::DeleteConnectionProfile(id) => {
                 match connections::delete_connection(id) {
                     Ok(_) => self.send(Action::ConnectionDeleted(id)),
-                    Err(e) => self.send(Action::ShowToast { message: e.to_string(), level: Level::Error }),
+                    Err(e) => self.send(Action::ShowToast {
+                        message: e.to_string(),
+                        level: Level::Error,
+                    }),
                 }
             }
 

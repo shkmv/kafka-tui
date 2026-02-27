@@ -46,7 +46,8 @@ impl WelcomeScreen {
 
         // Connection profiles list
         if state.connection.available_profiles.is_empty() {
-            let no_profiles = Paragraph::new("No saved connections.\nPress 'n' to create a new connection.")
+            let msg = "No saved connections.\nPress 'n' to create a new connection.";
+            let no_profiles = Paragraph::new(msg)
                 .style(THEME.muted_style())
                 .alignment(Alignment::Center);
             frame.render_widget(no_profiles, chunks[1]);

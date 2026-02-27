@@ -59,17 +59,26 @@ impl ConnectionFormModal {
 
         // Name field
         let name_focused = form_state.focused_field == ConnectionFormField::Name;
-        Self::render_field(frame, &chunks, &mut idx, "Connection Name:", &form_state.name, "(empty)", name_focused);
+        Self::render_field(
+            frame, &chunks, &mut idx,
+            "Connection Name:", &form_state.name, "(empty)", name_focused,
+        );
         idx += 1; // skip spacer
 
         // Brokers field
         let brokers_focused = form_state.focused_field == ConnectionFormField::Brokers;
-        Self::render_field(frame, &chunks, &mut idx, "Bootstrap Servers:", &form_state.brokers, "localhost:9092", brokers_focused);
+        Self::render_field(
+            frame, &chunks, &mut idx,
+            "Bootstrap Servers:", &form_state.brokers, "localhost:9092", brokers_focused,
+        );
         idx += 1; // skip spacer
 
         // Consumer Group field
         let cg_focused = form_state.focused_field == ConnectionFormField::ConsumerGroup;
-        Self::render_field(frame, &chunks, &mut idx, "Consumer Group (optional):", &form_state.consumer_group, "kafka-tui", cg_focused);
+        Self::render_field(
+            frame, &chunks, &mut idx,
+            "Consumer Group (optional):", &form_state.consumer_group, "kafka-tui", cg_focused,
+        );
         idx += 1; // skip spacer
 
         // Auth type selector
@@ -88,12 +97,18 @@ impl ConnectionFormModal {
             idx += 1; // skip spacer
 
             let user_focused = form_state.focused_field == ConnectionFormField::Username;
-            Self::render_field(frame, &chunks, &mut idx, "Username:", &form_state.username, "(empty)", user_focused);
+            Self::render_field(
+                frame, &chunks, &mut idx,
+                "Username:", &form_state.username, "(empty)", user_focused,
+            );
             idx += 1; // skip spacer
 
             let pass_focused = form_state.focused_field == ConnectionFormField::Password;
             let pass_masked = "*".repeat(form_state.password.len());
-            Self::render_field(frame, &chunks, &mut idx, "Password:", &pass_masked, "(empty)", pass_focused);
+            Self::render_field(
+                frame, &chunks, &mut idx,
+                "Password:", &pass_masked, "(empty)", pass_focused,
+            );
         }
 
         idx += 1; // skip spacer

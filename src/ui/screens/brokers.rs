@@ -63,7 +63,11 @@ impl BrokersScreen {
 
         let rows: Vec<Row> = state.brokers_state.brokers.iter().map(|b| {
             let role = if b.is_controller { "Controller" } else { "Follower" };
-            let role_style = if b.is_controller { THEME.success_style() } else { THEME.normal_style() };
+            let role_style = if b.is_controller {
+                THEME.success_style()
+            } else {
+                THEME.normal_style()
+            };
 
             Row::new(vec![
                 Cell::from(format!(" {}", b.id)).style(THEME.partition_style()),

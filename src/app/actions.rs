@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use crate::app::state::{
-    AddPartitionsFormState, AlterConfigFormState, BrokerInfo, ConnectionFormState, ConnectionProfile,
-    ConsumerGroupDetail, ConsumerGroupInfo, KafkaMessage, Level, ModalType, OffsetMode, ProduceFormState,
-    PurgeTopicFormState, Screen, SidebarItem, TopicCreateFormState, TopicDetail,
-    TopicInfo, TopicSortField,
+    AddPartitionsFormState, AlterConfigFormState, BrokerInfo,
+    ConnectionFormState, ConnectionProfile, ConsumerGroupDetail,
+    ConsumerGroupInfo, KafkaMessage, Level, ModalType, OffsetMode,
+    ProduceFormState, PurgeTopicFormState, Screen, SidebarItem,
+    TopicCreateFormState, TopicDetail, TopicInfo, TopicSortField,
 };
 
 #[derive(Debug, Clone)]
@@ -76,7 +77,12 @@ pub enum Action {
     SelectMessage(usize),
     SetOffsetMode(OffsetMode),
     SetPartitionFilter(Option<i32>),
-    ProduceMessage { topic: String, key: Option<String>, value: String, headers: HashMap<String, String> },
+    ProduceMessage {
+        topic: String,
+        key: Option<String>,
+        value: String,
+        headers: HashMap<String, String>,
+    },
     MessageProduced,
     MessageProduceFailed(String),
     ToggleMessageDetail,
@@ -143,8 +149,18 @@ pub enum Command {
     FetchTopicDetails(String),
     CreateKafkaTopic { name: String, partitions: i32, replication_factor: i32 },
     DeleteKafkaTopic(String),
-    FetchMessages { topic: String, offset_mode: OffsetMode, partition: Option<i32>, limit: usize },
-    ProduceKafkaMessage { topic: String, key: Option<String>, value: String, headers: HashMap<String, String> },
+    FetchMessages {
+        topic: String,
+        offset_mode: OffsetMode,
+        partition: Option<i32>,
+        limit: usize,
+    },
+    ProduceKafkaMessage {
+        topic: String,
+        key: Option<String>,
+        value: String,
+        headers: HashMap<String, String>,
+    },
     FetchConsumerGroupList,
     FetchConsumerGroupDetails(String),
     FetchBrokerList,

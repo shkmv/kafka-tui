@@ -25,8 +25,8 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             Some(Command::None)
         }
 
-        Action::ShowModal(m) => {
-            state.ui_state.active_modal = Some(m.clone());
+        Action::ShowModal(modal) => {
+            state.ui_state.active_modal = Some(modal.clone());
             Some(Command::None)
         }
 
@@ -42,30 +42,30 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             Some(Command::None)
         }
 
-        Action::UpdateModalInput(v) => {
+        Action::UpdateModalInput(new_value) => {
             if let Some(ModalType::Input { value, .. }) = &mut state.ui_state.active_modal {
-                *value = v.clone();
+                *value = new_value.clone();
             }
             Some(Command::None)
         }
 
-        Action::UpdateConnectionForm(f) => {
-            if let Some(ModalType::ConnectionForm(s)) = &mut state.ui_state.active_modal {
-                *s = f.clone();
+        Action::UpdateConnectionForm(form) => {
+            if let Some(ModalType::ConnectionForm(current)) = &mut state.ui_state.active_modal {
+                *current = form.clone();
             }
             Some(Command::None)
         }
 
-        Action::UpdateTopicCreateForm(f) => {
-            if let Some(ModalType::TopicCreateForm(s)) = &mut state.ui_state.active_modal {
-                *s = f.clone();
+        Action::UpdateTopicCreateForm(form) => {
+            if let Some(ModalType::TopicCreateForm(current)) = &mut state.ui_state.active_modal {
+                *current = form.clone();
             }
             Some(Command::None)
         }
 
-        Action::UpdateProduceForm(f) => {
-            if let Some(ModalType::ProduceForm(s)) = &mut state.ui_state.active_modal {
-                *s = f.clone();
+        Action::UpdateProduceForm(form) => {
+            if let Some(ModalType::ProduceForm(current)) = &mut state.ui_state.active_modal {
+                *current = form.clone();
             }
             Some(Command::None)
         }
@@ -112,18 +112,18 @@ fn handle_modal_confirm(state: &mut AppState) -> Command {
     match modal {
         ModalType::Confirm { action, .. } => confirm_action(action),
         ModalType::Input { action, value, .. } => confirm_input(state, action, value),
-        ModalType::ConnectionForm(f) => confirm_connection(state, f),
-        ModalType::TopicCreateForm(f) => confirm_topic_create(state, f),
-        ModalType::ProduceForm(f) => confirm_produce(f),
-        ModalType::AddPartitionsForm(f) => confirm_add_partitions(state, f),
-        ModalType::AlterConfigForm(f) => confirm_alter_config(f),
-        ModalType::PurgeTopicForm(f) => confirm_purge(state, f),
+        ModalType::ConnectionForm(form) => confirm_connection(state, form),
+        ModalType::TopicCreateForm(form) => confirm_topic_create(state, form),
+        ModalType::ProduceForm(form) => confirm_produce(form),
+        ModalType::AddPartitionsForm(form) => confirm_add_partitions(state, form),
+        ModalType::AlterConfigForm(form) => confirm_alter_config(form),
+        ModalType::PurgeTopicForm(form) => confirm_purge(state, form),
     }
 }
 
 fn confirm_action(action: ConfirmAction) -> Command {
     match action {
-        ConfirmAction::DeleteTopic(n) => Command::DeleteKafkaTopic(n),
+        ConfirmAction::DeleteTopic(name) => Command::DeleteKafkaTopic(name),
         ConfirmAction::DeleteConnection(id) => Command::DeleteConnectionProfile(id),
         ConfirmAction::DisconnectCluster => Command::DisconnectFromKafka,
     }
@@ -155,31 +155,34 @@ fn confirm_input(state: &mut AppState, action: InputAction, value: String) -> Co
     }
 }
 
-fn confirm_connection(state: &mut AppState, f: crate::app::state::ConnectionFormState) -> Command {
-    let auth = match f.auth_type {
+fn confirm_connection(
+    state: &mut AppState,
+    form: crate::app::state::ConnectionFormState,
+) -> Command {
+    let auth = match form.auth_type {
         AuthType::None => AuthConfig::None,
         AuthType::SaslPlain => AuthConfig::SaslPlain {
-            username: f.username,
-            password: f.password,
+            username: form.username,
+            password: form.password,
         },
         AuthType::SaslScram256 => AuthConfig::SaslScram256 {
-            username: f.username,
-            password: f.password,
+            username: form.username,
+            password: form.password,
         },
         AuthType::SaslScram512 => AuthConfig::SaslScram512 {
-            username: f.username,
-            password: f.password,
+            username: form.username,
+            password: form.password,
         },
     };
-    let consumer_group = if f.consumer_group.is_empty() {
+    let consumer_group = if form.consumer_group.is_empty() {
         None
     } else {
-        Some(f.consumer_group)
+        Some(form.consumer_group)
     };
     let profile = ConnectionProfile {
         id: Uuid::new_v4(),
-        name: f.name,
-        brokers: f.brokers,
+        name: form.name,
+        brokers: form.brokers,
         consumer_group,
         auth,
         created_at: Utc::now(),
@@ -192,80 +195,281 @@ fn confirm_connection(state: &mut AppState, f: crate::app::state::ConnectionForm
 
 fn confirm_topic_create(
     state: &mut AppState,
-    f: crate::app::state::TopicCreateFormState,
+    form: crate::app::state::TopicCreateFormState,
 ) -> Command {
     match (
-        parse_partitions(&f.partitions),
-        parse_replication_factor(&f.replication_factor),
+        parse_partitions(&form.partitions),
+        parse_replication_factor(&form.replication_factor),
     ) {
         (Ok(partitions), Ok(replication_factor)) => Command::CreateKafkaTopic {
-            name: f.name,
+            name: form.name,
             partitions,
             replication_factor,
         },
         (Err(e), _) | (_, Err(e)) => {
             toast(state, &e.to_string(), Level::Error);
-            state.ui_state.active_modal = Some(ModalType::TopicCreateForm(f));
+            state.ui_state.active_modal = Some(ModalType::TopicCreateForm(form));
             Command::None
         }
     }
 }
 
-fn confirm_produce(f: crate::app::state::ProduceFormState) -> Command {
+fn confirm_produce(form: crate::app::state::ProduceFormState) -> Command {
     Command::ProduceKafkaMessage {
-        topic: f.topic,
-        key: if f.key.is_empty() { None } else { Some(f.key) },
-        value: f.value,
+        topic: form.topic,
+        key: if form.key.is_empty() { None } else { Some(form.key) },
+        value: form.value,
         headers: Default::default(),
     }
 }
 
 fn confirm_add_partitions(
     state: &mut AppState,
-    f: crate::app::state::AddPartitionsFormState,
+    form: crate::app::state::AddPartitionsFormState,
 ) -> Command {
-    match parse_new_partition_count(&f.new_count, f.current_count) {
+    match parse_new_partition_count(&form.new_count, form.current_count) {
         Ok(new_count) => Command::AddTopicPartitions {
-            topic: f.topic,
+            topic: form.topic,
             new_count,
         },
         Err(e) => {
             toast(state, &e.to_string(), Level::Error);
-            state.ui_state.active_modal = Some(ModalType::AddPartitionsForm(f));
+            state.ui_state.active_modal = Some(ModalType::AddPartitionsForm(form));
             Command::None
         }
     }
 }
 
-fn confirm_alter_config(f: crate::app::state::AlterConfigFormState) -> Command {
-    let configs = f.modified_configs();
+fn confirm_alter_config(form: crate::app::state::AlterConfigFormState) -> Command {
+    let configs = form.modified_configs();
     if configs.is_empty() {
         Command::None
     } else {
         Command::AlterKafkaTopicConfig {
-            topic: f.topic,
+            topic: form.topic,
             configs,
         }
     }
 }
 
-fn confirm_purge(state: &mut AppState, f: crate::app::state::PurgeTopicFormState) -> Command {
-    if f.purge_all {
+fn confirm_purge(state: &mut AppState, form: crate::app::state::PurgeTopicFormState) -> Command {
+    if form.purge_all {
         Command::PurgeKafkaTopic {
-            topic: f.topic,
+            topic: form.topic,
             before_offset: i64::MAX,
         }
     } else {
-        match parse_offset(&f.offset) {
+        match parse_offset(&form.offset) {
             Ok(offset) => Command::PurgeKafkaTopic {
-                topic: f.topic,
+                topic: form.topic,
                 before_offset: offset,
             },
             Err(e) => {
                 toast(state, &e.to_string(), Level::Error);
-                state.ui_state.active_modal = Some(ModalType::PurgeTopicForm(f));
+                state.ui_state.active_modal = Some(ModalType::PurgeTopicForm(form));
                 Command::None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::state::{
+        TopicCreateFormState, ProduceFormState, AddPartitionsFormState,
+        PurgeTopicFormState, MAX_TOAST_MESSAGES,
+    };
+
+    #[test]
+    fn toast_adds_message() {
+        let mut state = AppState::default();
+        toast(&mut state, "hello", Level::Info);
+        assert_eq!(state.ui_state.toast_messages.len(), 1);
+        assert_eq!(state.ui_state.toast_messages[0].message, "hello");
+    }
+
+    #[test]
+    fn toast_respects_max() {
+        let mut state = AppState::default();
+        for i in 0..MAX_TOAST_MESSAGES + 5 {
+            toast(&mut state, &format!("msg {}", i), Level::Info);
+        }
+        assert_eq!(
+            state.ui_state.toast_messages.len(),
+            MAX_TOAST_MESSAGES,
+        );
+    }
+
+    #[test]
+    fn toast_logs_to_logs_state() {
+        let mut state = AppState::default();
+        toast(&mut state, "logged", Level::Error);
+        assert_eq!(state.logs_state.entries.len(), 1);
+    }
+
+    #[test]
+    fn show_modal_sets_active_modal() {
+        let mut state = AppState::default();
+        let modal = ModalType::Confirm {
+            title: "t".into(),
+            message: "m".into(),
+            action: ConfirmAction::DisconnectCluster,
+        };
+        let action = Action::ShowModal(modal);
+        let result = handle(&mut state, &action);
+        assert!(result.is_some());
+        assert!(state.ui_state.active_modal.is_some());
+    }
+
+    #[test]
+    fn hide_modal_clears_modal() {
+        let mut state = AppState::default();
+        state.ui_state.active_modal = Some(
+            ModalType::Confirm {
+                title: "t".into(),
+                message: "m".into(),
+                action: ConfirmAction::DisconnectCluster,
+            },
+        );
+        handle(&mut state, &Action::HideModal);
+        assert!(state.ui_state.active_modal.is_none());
+    }
+
+    #[test]
+    fn confirm_topic_create_valid() {
+        let mut state = AppState::default();
+        state.ui_state.active_modal = Some(
+            ModalType::TopicCreateForm(TopicCreateFormState {
+                name: "test".into(),
+                partitions: "3".into(),
+                replication_factor: "1".into(),
+                ..Default::default()
+            }),
+        );
+        let cmd = handle_modal_confirm(&mut state);
+        assert!(matches!(
+            cmd,
+            Command::CreateKafkaTopic { name, partitions: 3, replication_factor: 1 }
+            if name == "test"
+        ));
+    }
+
+    #[test]
+    fn confirm_topic_create_invalid_partitions() {
+        let mut state = AppState::default();
+        state.ui_state.active_modal = Some(
+            ModalType::TopicCreateForm(TopicCreateFormState {
+                name: "test".into(),
+                partitions: "0".into(),
+                replication_factor: "1".into(),
+                ..Default::default()
+            }),
+        );
+        let cmd = handle_modal_confirm(&mut state);
+        assert!(matches!(cmd, Command::None));
+        assert!(state.ui_state.active_modal.is_some());
+    }
+
+    #[test]
+    fn confirm_produce_with_key() {
+        let form = ProduceFormState {
+            topic: "t".into(),
+            key: "k".into(),
+            value: "v".into(),
+            ..Default::default()
+        };
+        let cmd = confirm_produce(form);
+        assert!(matches!(
+            cmd,
+            Command::ProduceKafkaMessage { topic, key: Some(k), value, .. }
+            if topic == "t" && k == "k" && value == "v"
+        ));
+    }
+
+    #[test]
+    fn confirm_produce_empty_key_is_none() {
+        let form = ProduceFormState {
+            topic: "t".into(),
+            key: "".into(),
+            value: "v".into(),
+            ..Default::default()
+        };
+        let cmd = confirm_produce(form);
+        assert!(matches!(
+            cmd,
+            Command::ProduceKafkaMessage { key: None, .. }
+        ));
+    }
+
+    #[test]
+    fn confirm_add_partitions_valid() {
+        let mut state = AppState::default();
+        let form = AddPartitionsFormState {
+            topic: "t".into(),
+            new_count: "6".into(),
+            current_count: 3,
+        };
+        let cmd = confirm_add_partitions(&mut state, form);
+        assert!(matches!(
+            cmd,
+            Command::AddTopicPartitions { topic, new_count: 6 }
+            if topic == "t"
+        ));
+    }
+
+    #[test]
+    fn confirm_add_partitions_invalid() {
+        let mut state = AppState::default();
+        let form = AddPartitionsFormState {
+            topic: "t".into(),
+            new_count: "2".into(),
+            current_count: 3,
+        };
+        let cmd = confirm_add_partitions(&mut state, form);
+        assert!(matches!(cmd, Command::None));
+        assert!(state.ui_state.active_modal.is_some());
+    }
+
+    #[test]
+    fn confirm_purge_all() {
+        let mut state = AppState::default();
+        let form = PurgeTopicFormState {
+            topic: "t".into(),
+            offset: String::new(),
+            purge_all: true,
+        };
+        let cmd = confirm_purge(&mut state, form);
+        assert!(matches!(
+            cmd,
+            Command::PurgeKafkaTopic { before_offset, .. }
+            if before_offset == i64::MAX
+        ));
+    }
+
+    #[test]
+    fn confirm_purge_specific_offset() {
+        let mut state = AppState::default();
+        let form = PurgeTopicFormState {
+            topic: "t".into(),
+            offset: "100".into(),
+            purge_all: false,
+        };
+        let cmd = confirm_purge(&mut state, form);
+        assert!(matches!(
+            cmd,
+            Command::PurgeKafkaTopic { before_offset: 100, .. }
+        ));
+    }
+
+    #[test]
+    fn dismiss_toast_removes_by_id() {
+        let mut state = AppState::default();
+        toast(&mut state, "a", Level::Info);
+        toast(&mut state, "b", Level::Info);
+        let id = state.ui_state.toast_messages[0].id;
+        handle(&mut state, &Action::DismissToast(id));
+        assert_eq!(state.ui_state.toast_messages.len(), 1);
+        assert_eq!(state.ui_state.toast_messages[0].message, "b");
     }
 }

@@ -2,7 +2,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rdkafka::admin::{AdminClient, AdminOptions, AlterConfig, NewPartitions, NewTopic, ResourceSpecifier, TopicReplication};
+use rdkafka::admin::{
+    AdminClient, AdminOptions, AlterConfig, NewPartitions,
+    NewTopic, ResourceSpecifier, TopicReplication,
+};
 use rdkafka::client::ClientContext;
 use rdkafka::config::{ClientConfig, RDKafkaLogLevel};
 use rdkafka::consumer::{BaseConsumer, Consumer, ConsumerContext};
@@ -58,6 +61,9 @@ pub struct KafkaClient {
     config: KafkaConfig,
     admin: AdminClient<LoggingContext>,
     producer: FutureProducer<LoggingContext>,
+    /// Shared consumer for metadata and watermark queries.
+    /// Not used for assign/poll operations (those need per-request consumers).
+    consumer: Arc<BaseConsumer<LoggingContext>>,
 }
 
 impl KafkaClient {
@@ -74,12 +80,15 @@ impl KafkaClient {
             .create_with_context(LoggingContext)
             .map_err(|e| AppError::Kafka(format!("Producer: {}", e)))?;
 
-        Ok(Arc::new(Self { config, admin, producer }))
+        let consumer = Arc::new(Self::create_metadata_consumer(&config)?);
+
+        Ok(Arc::new(Self { config, admin, producer, consumer }))
     }
 
     fn base_config(config: &KafkaConfig) -> ClientConfig {
-        let mut c = ClientConfig::new();
-        c.set("bootstrap.servers", &config.brokers)
+        let mut client_config = ClientConfig::new();
+        client_config
+            .set("bootstrap.servers", &config.brokers)
             .set("socket.timeout.ms", config.connection_timeout_ms.to_string())
             .set("request.timeout.ms", config.request_timeout_ms.to_string())
             .set("socket.connection.setup.timeout.ms", "5000")
@@ -89,29 +98,34 @@ impl KafkaClient {
         match &config.security {
             SecurityConfig::None => {}
             SecurityConfig::SaslPlain { username, password } => {
-                c.set("security.protocol", "SASL_PLAINTEXT")
+                client_config
+                    .set("security.protocol", "SASL_PLAINTEXT")
                     .set("sasl.mechanism", "PLAIN")
                     .set("sasl.username", username)
                     .set("sasl.password", password);
             }
             SecurityConfig::SaslScram256 { username, password } => {
-                c.set("security.protocol", "SASL_PLAINTEXT")
+                client_config
+                    .set("security.protocol", "SASL_PLAINTEXT")
                     .set("sasl.mechanism", "SCRAM-SHA-256")
                     .set("sasl.username", username)
                     .set("sasl.password", password);
             }
             SecurityConfig::SaslScram512 { username, password } => {
-                c.set("security.protocol", "SASL_PLAINTEXT")
+                client_config
+                    .set("security.protocol", "SASL_PLAINTEXT")
                     .set("sasl.mechanism", "SCRAM-SHA-512")
                     .set("sasl.username", username)
                     .set("sasl.password", password);
             }
             SecurityConfig::Ssl { ca_location, cert_location, key_location, key_password } => {
-                c.set("security.protocol", "SSL");
-                if let Some(v) = ca_location { c.set("ssl.ca.location", v); }
-                if let Some(v) = cert_location { c.set("ssl.certificate.location", v); }
-                if let Some(v) = key_location { c.set("ssl.key.location", v); }
-                if let Some(v) = key_password { c.set("ssl.key.password", v); }
+                client_config.set("security.protocol", "SSL");
+                if let Some(loc) = ca_location { client_config.set("ssl.ca.location", loc); }
+                if let Some(loc) = cert_location {
+                    client_config.set("ssl.certificate.location", loc);
+                }
+                if let Some(loc) = key_location { client_config.set("ssl.key.location", loc); }
+                if let Some(pwd) = key_password { client_config.set("ssl.key.password", pwd); }
             }
             SecurityConfig::SaslSsl { mechanism, username, password, ca_location } => {
                 let mech = match mechanism {
@@ -119,30 +133,42 @@ impl KafkaClient {
                     KafkaSaslMechanism::ScramSha256 => "SCRAM-SHA-256",
                     KafkaSaslMechanism::ScramSha512 => "SCRAM-SHA-512",
                 };
-                c.set("security.protocol", "SASL_SSL")
+                client_config
+                    .set("security.protocol", "SASL_SSL")
                     .set("sasl.mechanism", mech)
                     .set("sasl.username", username)
                     .set("sasl.password", password);
-                if let Some(v) = ca_location { c.set("ssl.ca.location", v); }
+                if let Some(loc) = ca_location { client_config.set("ssl.ca.location", loc); }
             }
         }
-        c
+        client_config
     }
 
-    /// Create a temporary consumer for blocking operations.
-    fn create_temp_consumer(config: &KafkaConfig) -> AppResult<BaseConsumer<LoggingContext>> {
-        let group_id = config.consumer_group.as_deref().unwrap_or("kafka-tui-temp");
+    /// Create a consumer for metadata-only queries (no assign/poll).
+    fn create_metadata_consumer(
+        config: &KafkaConfig,
+    ) -> AppResult<BaseConsumer<LoggingContext>> {
+        Self::create_consumer(config, None)
+    }
+
+    /// Create a consumer with an optional group.id override.
+    fn create_consumer(
+        config: &KafkaConfig,
+        group_id_override: Option<&str>,
+    ) -> AppResult<BaseConsumer<LoggingContext>> {
+        let group_id = group_id_override
+            .or(config.consumer_group.as_deref())
+            .unwrap_or("kafka-tui-temp");
         Self::base_config(config)
             .set("group.id", group_id)
             .set("enable.auto.commit", "false")
             .create_with_context(LoggingContext)
-            .map_err(|e| AppError::Kafka(format!("Temp consumer: {}", e)))
+            .map_err(|e| AppError::Kafka(format!("Consumer: {}", e)))
     }
 
     pub async fn test_connection(&self) -> AppResult<()> {
-        let config = self.config.clone();
+        let consumer = self.consumer.clone();
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_temp_consumer(&config)?;
             consumer
                 .fetch_metadata(None, Duration::from_secs(10))
                 .map_err(|e| AppError::Kafka(format!("Connection failed: {}", e)))?;
@@ -153,9 +179,8 @@ impl KafkaClient {
     }
 
     pub async fn list_topics(&self) -> AppResult<Vec<TopicInfo>> {
-        let config = self.config.clone();
+        let consumer = self.consumer.clone();
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_temp_consumer(&config)?;
             let metadata = consumer
                 .fetch_metadata(None, Duration::from_secs(30))
                 .map_err(|e| AppError::Kafka(format!("Metadata fetch failed: {}", e)))?;
@@ -165,7 +190,9 @@ impl KafkaClient {
                 TopicInfo {
                     name: t.name().to_string(),
                     partition_count: partitions.len() as i32,
-                    replication_factor: partitions.first().map(|p| p.replicas().len() as i32).unwrap_or(0),
+                    replication_factor: partitions.first()
+                        .map(|p| p.replicas().len() as i32)
+                        .unwrap_or(0),
                     message_count: None,
                     is_internal: t.name().starts_with("__"),
                 }
@@ -178,7 +205,9 @@ impl KafkaClient {
         .map_err(|e| AppError::Kafka(format!("List topics task failed: {}", e)))?
     }
 
-    pub async fn create_topic(&self, name: &str, partitions: i32, replication: i32) -> AppResult<()> {
+    pub async fn create_topic(
+        &self, name: &str, partitions: i32, replication: i32,
+    ) -> AppResult<()> {
         debug_assert!(!name.is_empty(), "topic name must not be empty");
         debug_assert!(partitions > 0, "partitions must be positive");
         debug_assert!(replication > 0, "replication factor must be positive");
@@ -225,7 +254,7 @@ impl KafkaClient {
         let topic = topic.to_string();
 
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_temp_consumer(&config)?;
+            let consumer = Self::create_consumer(&config, None)?;
 
             let metadata = consumer
                 .fetch_metadata(Some(&topic), Duration::from_secs(10))
@@ -249,7 +278,11 @@ impl KafkaClient {
                         let (low, high) = consumer
                             .fetch_watermarks(&topic, p, Duration::from_secs(10))
                             .map_err(|e| AppError::Kafka(format!("Watermarks: {}", e)))?;
-                        tracing::debug!(topic, partition = p, low_watermark = low, high_watermark = high, "Watermark fetched");
+                        tracing::debug!(
+                            topic, partition = p,
+                            low_watermark = low, high_watermark = high,
+                            "Watermark fetched",
+                        );
                         rdkafka::Offset::Offset((high - limit as i64).max(low))
                     }
                 };
@@ -301,7 +334,9 @@ impl KafkaClient {
             value: msg.payload().map(|v| String::from_utf8_lossy(v).into()).unwrap_or_default(),
             headers: msg.headers().map(|h| {
                 h.iter()
-                    .filter_map(|hdr| hdr.value.map(|v| (hdr.key.into(), String::from_utf8_lossy(v).into())))
+                    .filter_map(|hdr| {
+                        hdr.value.map(|v| (hdr.key.into(), String::from_utf8_lossy(v).into()))
+                    })
                     .collect()
             }).unwrap_or_default(),
         }
@@ -330,14 +365,16 @@ impl KafkaClient {
             .await
             .map_err(|(e, _)| AppError::Kafka(format!("Produce failed: {}", e)))?;
 
-        tracing::debug!(topic, partition = delivery.partition, offset = delivery.offset, "Message produced");
+        tracing::debug!(
+            topic, partition = delivery.partition,
+            offset = delivery.offset, "Message produced",
+        );
         Ok(())
     }
 
     pub async fn list_consumer_groups(&self) -> AppResult<Vec<ConsumerGroupInfo>> {
-        let config = self.config.clone();
+        let consumer = self.consumer.clone();
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_temp_consumer(&config)?;
             let groups = consumer.client()
                 .fetch_group_list(None, Duration::from_secs(30))
                 .map_err(|e| AppError::Kafka(format!("Fetch groups: {}", e)))?;
@@ -358,15 +395,13 @@ impl KafkaClient {
     }
 
     pub async fn get_topic_details(&self, topic_name: &str) -> AppResult<TopicDetail> {
-        let config = self.config.clone();
         let topic_name = topic_name.to_string();
 
         // First get partition info using spawn_blocking
         let partitions = tokio::task::spawn_blocking({
-            let config = config.clone();
+            let consumer = self.consumer.clone();
             let topic_name = topic_name.clone();
             move || {
-                let consumer = Self::create_temp_consumer(&config)?;
                 let metadata = consumer
                     .fetch_metadata(Some(&topic_name), Duration::from_secs(10))
                     .map_err(|e| AppError::Kafka(format!("Metadata fetch: {}", e)))?;
@@ -453,16 +488,17 @@ impl KafkaClient {
         Ok(config)
     }
 
-    pub async fn get_consumer_group_details(&self, group_id: &str) -> AppResult<ConsumerGroupDetail> {
-        let config = self.config.clone();
+    pub async fn get_consumer_group_details(
+        &self,
+        group_id: &str,
+    ) -> AppResult<ConsumerGroupDetail> {
         let group_id_owned = group_id.to_string();
 
         // Get group description using spawn_blocking
         let (state, members) = tokio::task::spawn_blocking({
-            let config = config.clone();
+            let consumer = self.consumer.clone();
             let group_id = group_id_owned.clone();
             move || {
-                let consumer = Self::create_temp_consumer(&config)?;
                 let groups = consumer.client()
                     .fetch_group_list(Some(&group_id), Duration::from_secs(10))
                     .map_err(|e| AppError::Kafka(format!("Fetch group: {}", e)))?;
@@ -518,7 +554,8 @@ impl KafkaClient {
         const MAX_TOPICS: usize = 10_000;
         const MAX_PARTITIONS_PER_TOPIC: usize = 10_000;
 
-        // Format: version(2) + topic_count(4) + [topic_name_len(2) + topic_name + partition_count(4) + [partition(4)]]
+        // Format: version(2) + topic_count(4)
+        //   + [topic_name_len(2) + topic_name + partition_count(4) + [partition(4)]]
         if data.len() < 6 {
             return vec![];
         }
@@ -527,7 +564,9 @@ impl KafkaClient {
         let mut pos = 2; // skip version
 
         if pos + 4 > data.len() { return result; }
-        let raw_topic_count = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]);
+        let raw_topic_count = i32::from_be_bytes(
+            [data[pos], data[pos+1], data[pos+2], data[pos+3]],
+        );
         pos += 4;
         if raw_topic_count < 0 { return result; }
         let topic_count = (raw_topic_count as usize).min(MAX_TOPICS);
@@ -544,14 +583,18 @@ impl KafkaClient {
             pos += topic_len;
 
             if pos + 4 > data.len() { break; }
-            let raw_partition_count = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]);
+            let raw_partition_count = i32::from_be_bytes(
+                [data[pos], data[pos+1], data[pos+2], data[pos+3]],
+            );
             pos += 4;
             if raw_partition_count < 0 { break; }
             let partition_count = (raw_partition_count as usize).min(MAX_PARTITIONS_PER_TOPIC);
 
             for _ in 0..partition_count {
                 if pos + 4 > data.len() { break; }
-                let partition = i32::from_be_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]);
+                let partition = i32::from_be_bytes(
+                    [data[pos], data[pos+1], data[pos+2], data[pos+3]],
+                );
                 pos += 4;
                 result.push(TopicPartition { topic: topic.clone(), partition });
             }
@@ -565,11 +608,10 @@ impl KafkaClient {
         let group_id = group_id.to_string();
 
         tokio::task::spawn_blocking(move || {
-            // Create a temporary consumer for this group to fetch offsets
-            let consumer: BaseConsumer<LoggingContext> = Self::base_config(&config)
-                .set("group.id", &group_id)
-                .create_with_context(LoggingContext)
-                .map_err(|e| AppError::Kafka(format!("Consumer for offsets: {}", e)))?;
+            let consumer = Self::create_consumer(
+                &config,
+                Some(&group_id),
+            )?;
 
             let committed = consumer
                 .committed(Duration::from_secs(10))
@@ -613,9 +655,8 @@ impl KafkaClient {
     }
 
     pub async fn list_brokers(&self) -> AppResult<(Vec<BrokerInfo>, Option<String>)> {
-        let config = self.config.clone();
+        let consumer = self.consumer.clone();
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_temp_consumer(&config)?;
             let metadata = consumer
                 .fetch_metadata(None, Duration::from_secs(10))
                 .map_err(|e| AppError::Kafka(format!("Metadata fetch: {}", e)))?;
@@ -662,7 +703,11 @@ impl KafkaClient {
     }
 
     /// Alter topic configuration
-    pub async fn alter_topic_config(&self, topic: &str, configs: &[(String, String)]) -> AppResult<()> {
+    pub async fn alter_topic_config(
+        &self,
+        topic: &str,
+        configs: &[(String, String)],
+    ) -> AppResult<()> {
         debug_assert!(!topic.is_empty(), "topic must not be empty");
         debug_assert!(!configs.is_empty(), "configs must not be empty");
         let resource = ResourceSpecifier::Topic(topic);
@@ -690,12 +735,10 @@ impl KafkaClient {
             return Err(AppError::Kafka("Offset must be >= 0".into()));
         }
 
-        let config = self.config.clone();
+        let consumer = self.consumer.clone();
         let topic = topic.to_string();
 
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_temp_consumer(&config)?;
-
             let metadata = consumer
                 .fetch_metadata(Some(&topic), Duration::from_secs(10))
                 .map_err(|e| AppError::Kafka(format!("Metadata fetch: {}", e)))?;
