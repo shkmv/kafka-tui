@@ -62,6 +62,7 @@ pub struct KafkaClient {
 
 impl KafkaClient {
     pub async fn new(config: KafkaConfig) -> AppResult<Arc<Self>> {
+        debug_assert!(!config.brokers.is_empty(), "brokers must not be empty");
         let mut base = Self::base_config(&config);
 
         let admin = base.clone()
@@ -178,6 +179,9 @@ impl KafkaClient {
     }
 
     pub async fn create_topic(&self, name: &str, partitions: i32, replication: i32) -> AppResult<()> {
+        debug_assert!(!name.is_empty(), "topic name must not be empty");
+        debug_assert!(partitions > 0, "partitions must be positive");
+        debug_assert!(replication > 0, "replication factor must be positive");
         let topic = NewTopic::new(name, partitions, TopicReplication::Fixed(replication));
         let opts = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
 
@@ -193,6 +197,7 @@ impl KafkaClient {
     }
 
     pub async fn delete_topic(&self, name: &str) -> AppResult<()> {
+        debug_assert!(!name.is_empty(), "topic name must not be empty");
         let opts = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
 
         let results = self.admin.delete_topics(&[name], &opts).await
@@ -213,6 +218,8 @@ impl KafkaClient {
         partition: Option<i32>,
         limit: usize,
     ) -> AppResult<Vec<KafkaMessage>> {
+        debug_assert!(!topic.is_empty(), "topic must not be empty");
+        debug_assert!(limit > 0, "limit must be positive");
         tracing::debug!(topic, ?offset_mode, ?partition, limit, "Fetching messages");
         let config = self.config.clone();
         let topic = topic.to_string();
@@ -307,6 +314,7 @@ impl KafkaClient {
         value: &str,
         headers: &HashMap<String, String>,
     ) -> AppResult<()> {
+        debug_assert!(!topic.is_empty(), "topic must not be empty");
         let mut record: FutureRecord<'_, str, str> = FutureRecord::to(topic).payload(value);
         if let Some(k) = key {
             record = record.key(k);
@@ -368,9 +376,18 @@ impl KafkaClient {
 
                 let mut partitions = Vec::new();
                 for p in topic_meta.partitions() {
-                    let (low, high) = consumer
+                    let (low, high) = match consumer
                         .fetch_watermarks(&topic_name, p.id(), Duration::from_secs(5))
-                        .unwrap_or((0, 0));
+                    {
+                        Ok(wm) => wm,
+                        Err(e) => {
+                            tracing::warn!(
+                                topic = topic_name, partition = p.id(),
+                                error = %e, "Failed to fetch watermarks, using 0"
+                            );
+                            (0, 0)
+                        }
+                    };
 
                     partitions.push(PartitionInfo {
                         id: p.id(),
@@ -390,7 +407,16 @@ impl KafkaClient {
         .map_err(|e| AppError::Kafka(format!("Get topic details task failed: {}", e)))??;
 
         // Fetch config using admin API (already async)
-        let topic_config = self.get_topic_config(&topic_name).await.unwrap_or_default();
+        let topic_config = match self.get_topic_config(&topic_name).await {
+            Ok(config) => config,
+            Err(e) => {
+                tracing::warn!(
+                    topic = topic_name, error = %e,
+                    "Failed to fetch topic config"
+                );
+                vec![]
+            }
+        };
 
         Ok(TopicDetail {
             name: topic_name.clone(),
@@ -462,7 +488,16 @@ impl KafkaClient {
         .map_err(|e| AppError::Kafka(format!("Get group details task failed: {}", e)))??;
 
         // Get committed offsets for the group
-        let offsets = self.get_group_offsets(&group_id_owned).await.unwrap_or_default();
+        let offsets = match self.get_group_offsets(&group_id_owned).await {
+            Ok(offsets) => offsets,
+            Err(e) => {
+                tracing::warn!(
+                    group_id = group_id_owned, error = %e,
+                    "Failed to fetch group offsets"
+                );
+                vec![]
+            }
+        };
 
         Ok(ConsumerGroupDetail {
             group_id: group_id_owned,
@@ -548,9 +583,18 @@ impl KafkaClient {
                 };
 
                 // Get log end offset (high watermark)
-                let (_, high) = consumer
+                let (_, high) = match consumer
                     .fetch_watermarks(elem.topic(), elem.partition(), Duration::from_secs(5))
-                    .unwrap_or((0, 0));
+                {
+                    Ok(wm) => wm,
+                    Err(e) => {
+                        tracing::warn!(
+                            topic = elem.topic(), partition = elem.partition(),
+                            error = %e, "Failed to fetch watermarks for lag, using 0"
+                        );
+                        (0, 0)
+                    }
+                };
 
                 offsets.push(PartitionOffset {
                     topic: elem.topic().to_string(),
@@ -599,6 +643,8 @@ impl KafkaClient {
 
     /// Increase the number of partitions for a topic
     pub async fn add_partitions(&self, topic: &str, new_count: i32) -> AppResult<()> {
+        debug_assert!(!topic.is_empty(), "topic must not be empty");
+        debug_assert!(new_count > 0, "new_count must be positive");
         let new_count: usize = usize::try_from(new_count)
             .map_err(|_| AppError::Kafka("Partition count must be >= 0".into()))?;
         let partitions = NewPartitions::new(topic, new_count);
@@ -617,8 +663,8 @@ impl KafkaClient {
 
     /// Alter topic configuration
     pub async fn alter_topic_config(&self, topic: &str, configs: &[(String, String)]) -> AppResult<()> {
-        // Build AlterConfig with all entries
-        // We need configs to live long enough, so we reference the input slice directly
+        debug_assert!(!topic.is_empty(), "topic must not be empty");
+        debug_assert!(!configs.is_empty(), "configs must not be empty");
         let resource = ResourceSpecifier::Topic(topic);
         let alter_config = configs.iter().fold(
             AlterConfig::new(resource),

@@ -245,7 +245,21 @@ impl App {
             Some(c) => {
                 let client = c.clone();
                 let tx = self.tx.clone();
-                tokio::spawn(async move { f(client, tx).await });
+                let panic_tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = tokio::spawn(async move {
+                        f(client, tx).await;
+                    })
+                    .await;
+
+                    if let Err(e) = result {
+                        tracing::error!("Kafka task panicked: {}", e);
+                        send_action(&panic_tx, Action::ShowToast {
+                            message: format!("Internal error: {}", e),
+                            level: Level::Error,
+                        });
+                    }
+                });
             }
             None => {
                 self.send(Action::ShowToast {

@@ -40,6 +40,8 @@ pub fn delete_records(
     tpl: TopicPartitionList,
     timeout_ms: i32,
 ) -> AppResult<()> {
+    debug_assert!(client_ptr != 0, "client_ptr must be a valid non-null pointer");
+    debug_assert!(timeout_ms > 0, "timeout_ms must be positive");
     // SAFETY: caller guarantees client_ptr is valid for the duration of this call
     unsafe { delete_records_inner(client_ptr as *mut rdsys::rd_kafka_t, tpl, timeout_ms) }
 }

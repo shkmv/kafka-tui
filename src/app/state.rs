@@ -376,11 +376,19 @@ pub trait Navigable {
         if current + 1 < max {
             self.set_selected_index(current + 1);
         }
+        debug_assert!(
+            self.item_count() == 0 || self.selected_index() < self.item_count(),
+            "selected_index must be within bounds after nav_down"
+        );
     }
 
     fn nav_to(&mut self, target: usize) {
         let max = self.item_count().saturating_sub(1);
         self.set_selected_index(target.min(max));
+        debug_assert!(
+            self.item_count() == 0 || self.selected_index() < self.item_count(),
+            "selected_index must be within bounds after nav_to"
+        );
     }
 }
 
@@ -446,6 +454,10 @@ impl LogsState {
         if self.entries.len() > MAX_LOG_ENTRIES {
             self.entries.pop_back();
         }
+        debug_assert!(
+            self.entries.len() <= MAX_LOG_ENTRIES,
+            "log entries must not exceed MAX_LOG_ENTRIES"
+        );
     }
 
     pub fn filtered_entries(&self) -> Vec<&LogEntry> {
