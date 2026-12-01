@@ -133,6 +133,19 @@ pub enum AuthConfig {
     },
 }
 
+impl AuthConfig {
+    pub(crate) fn password_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::None => None,
+            Self::SaslPlain { password, .. }
+            | Self::SaslScram256 { password, .. }
+            | Self::SaslScram512 { password, .. }
+            | Self::SaslSsl { password, .. } => Some(password),
+            Self::Ssl { key_password, .. } => key_password.as_mut(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SaslMechanism {
@@ -153,6 +166,7 @@ pub struct TopicsState {
     pub sort_by: TopicSortField,
     pub sort_ascending: bool,
     pub current_detail: Option<TopicDetail>,
+    pub detail_error: Option<String>,
     pub detail_tab: TopicDetailTab,
 }
 
@@ -218,13 +232,13 @@ pub struct PartitionInfo {
     pub leader: i32,
     pub replicas: Vec<i32>,
     pub isr: Vec<i32>,
-    pub low_watermark: i64,
-    pub high_watermark: i64,
+    pub low_watermark: Option<i64>,
+    pub high_watermark: Option<i64>,
 }
 
 impl PartitionInfo {
-    pub fn message_count(&self) -> i64 {
-        self.high_watermark - self.low_watermark
+    pub fn message_count(&self) -> Option<i64> {
+        Some(self.high_watermark? - self.low_watermark?)
     }
 }
 
@@ -245,6 +259,7 @@ pub struct MessagesState {
     pub partition_filter: Option<i32>,
     pub offset_mode: OffsetMode,
     pub loading: bool,
+    pub warning: Option<String>,
     pub detail_expanded: bool,
     pub current_topic: Option<String>,
 }
@@ -261,6 +276,12 @@ impl Navigable for MessagesState {
     fn item_count(&self) -> usize { self.messages.len() }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct MessageBatch {
+    pub messages: Vec<KafkaMessage>,
+    pub warning: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct KafkaMessage {
     pub partition: i32,
@@ -271,7 +292,7 @@ pub struct KafkaMessage {
     pub headers: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum OffsetMode {
     #[default]
     Latest,
@@ -289,6 +310,7 @@ pub struct ConsumerGroupsState {
     pub filter: String,
     pub loading: bool,
     pub current_detail: Option<ConsumerGroupDetail>,
+    pub detail_error: Option<String>,
     pub detail_tab: ConsumerGroupDetailTab,
 }
 
@@ -337,7 +359,6 @@ pub struct ConsumerGroupInfo {
     pub state: String,
     pub members_count: usize,
     pub topics: Vec<String>,
-    pub total_lag: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -346,7 +367,7 @@ pub struct ConsumerGroupDetail {
     pub state: String,
     pub coordinator: Option<BrokerInfo>,
     pub members: Vec<GroupMember>,
-    pub offsets: Vec<PartitionOffset>,
+    pub offsets: Result<Vec<PartitionOffset>, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -376,8 +397,13 @@ pub struct PartitionOffset {
     pub topic: String,
     pub partition: i32,
     pub current_offset: i64,
-    pub log_end_offset: i64,
-    pub lag: i64,
+    pub log_end_offset: Option<i64>,
+}
+
+impl PartitionOffset {
+    pub fn lag(&self) -> Option<i64> {
+        Some((self.log_end_offset? - self.current_offset).max(0))
+    }
 }
 
 // === Brokers ===
@@ -699,12 +725,14 @@ pub enum ConfirmAction {
     DeleteTopic(String),
     DeleteConnection(Uuid),
     DisconnectCluster,
+    PurgeTopic { topic: String, before_offset: i64 },
 }
 
 #[derive(Debug, Clone)]
 pub enum InputAction {
     FilterTopics,
     FilterConsumerGroups,
+    ConnectionPassword(ConnectionProfile),
     ProduceMessage { topic: String },
     CreateTopic,
 }
@@ -776,7 +804,7 @@ impl PurgeTopicFormState {
         Self {
             topic,
             offset: String::new(),
-            purge_all: true,
+            purge_all: false,
         }
     }
 }

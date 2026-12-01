@@ -1,7 +1,7 @@
 //! Navigation action handlers.
 
 use crate::app::actions::{Action, Command};
-use crate::app::state::{AppState, Navigable, Screen};
+use crate::app::state::{AppState, InputAction, ModalType, Navigable, Screen};
 
 /// Handle navigation actions.
 pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
@@ -12,18 +12,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             }
             state.push_screen();
             state.active_screen = screen.clone();
-            Some(match screen {
-                Screen::Topics => Command::FetchTopicList,
-                Screen::ConsumerGroups => Command::FetchConsumerGroupList,
-                Screen::Brokers => Command::FetchBrokerList,
-                Screen::Messages { topic_name } => Command::FetchMessages {
-                    topic: topic_name.clone(),
-                    offset_mode: state.messages_state.offset_mode.clone(),
-                    partition: state.messages_state.partition_filter,
-                    limit: 100,
-                },
-                _ => Command::None,
-            })
+            Some(fetch_screen(state, true))
         }
 
         Action::GoBack => {
@@ -35,6 +24,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             }
             if let Some(prev) = state.screen_history.pop() {
                 state.active_screen = prev;
+                return Some(fetch_screen(state, false));
             }
             Some(Command::None)
         }
@@ -155,39 +145,20 @@ fn handle_select(state: &mut AppState) -> Command {
 
     match &state.active_screen {
         Screen::Topics => {
-            let name = state.topics_state.selected_topic().map(|t| t.name.clone());
-            name.map(|n| {
-                state.push_screen();
-                state.messages_state.current_topic = Some(n.clone());
-                state.messages_state.messages.clear();
-                state.messages_state.selected_index = 0;
-                state.active_screen = Screen::Messages { topic_name: n.clone() };
-                Command::FetchMessages {
-                    topic: n,
-                    offset_mode: state.messages_state.offset_mode.clone(),
-                    partition: state.messages_state.partition_filter,
-                    limit: 100,
-                }
-            })
-            .unwrap_or(Command::None)
+            let screen = state.topics_state.selected_topic().map(|topic| Screen::Messages {
+                topic_name: topic.name.clone(),
+            });
+            screen.and_then(|screen| handle(state, &Action::Navigate(screen))).unwrap_or(Command::None)
         }
         Screen::Messages { .. } => {
             state.messages_state.detail_expanded = !state.messages_state.detail_expanded;
             Command::None
         }
         Screen::ConsumerGroups => {
-            let id = state
-                .consumer_groups_state
-                .selected_group()
-                .map(|g| g.group_id.clone());
-            id.map(|i| {
-                state.push_screen();
-                state.consumer_groups_state.current_detail = None;
-                state.consumer_groups_state.detail_tab = Default::default();
-                state.active_screen = Screen::ConsumerGroupDetails { group_id: i.clone() };
-                Command::FetchConsumerGroupDetails(i)
-            })
-            .unwrap_or(Command::None)
+            let screen = state.consumer_groups_state.selected_group().map(|group| Screen::ConsumerGroupDetails {
+                group_id: group.group_id.clone(),
+            });
+            screen.and_then(|screen| handle(state, &Action::Navigate(screen))).unwrap_or(Command::None)
         }
         Screen::Welcome => {
             let profile = state
@@ -196,12 +167,54 @@ fn handle_select(state: &mut AppState) -> Command {
                 .get(state.connection.selected_index)
                 .cloned();
             profile
-                .map(|p| {
-                    state.connection.status = crate::app::state::ConnectionStatus::Connecting;
-                    state.connection.active_profile = Some(p.clone());
-                    Command::ConnectToKafka(p)
+                .map(|mut profile| {
+                    if profile.auth.password_mut().is_some() {
+                        state.ui_state.active_modal = Some(ModalType::Input {
+                            title: format!(" Password for {} ", profile.name),
+                            placeholder: "Password".into(),
+                            value: String::new(),
+                            action: InputAction::ConnectionPassword(profile),
+                        });
+                        Command::None
+                    } else {
+                        super::connection::connect(state, profile)
+                    }
                 })
                 .unwrap_or(Command::None)
+        }
+        _ => Command::None,
+    }
+}
+
+fn fetch_screen(state: &mut AppState, refresh_lists: bool) -> Command {
+    match &state.active_screen {
+        Screen::Topics if refresh_lists => Command::FetchTopicList,
+        Screen::ConsumerGroups if refresh_lists => Command::FetchConsumerGroupList,
+        Screen::Brokers if refresh_lists => Command::FetchBrokerList,
+        Screen::TopicDetails { topic_name } => {
+            state.topics_state.current_detail = None;
+            state.topics_state.detail_error = None;
+            state.topics_state.detail_tab = Default::default();
+            Command::FetchTopicDetails(topic_name.clone())
+        }
+        Screen::Messages { topic_name } => {
+            state.messages_state.current_topic = Some(topic_name.clone());
+            state.messages_state.messages.clear();
+            state.messages_state.selected_index = 0;
+            state.messages_state.loading = true;
+            state.messages_state.warning = None;
+            Command::FetchMessages {
+                topic: topic_name.clone(),
+                offset_mode: state.messages_state.offset_mode.clone(),
+                partition: state.messages_state.partition_filter,
+                limit: 100,
+            }
+        }
+        Screen::ConsumerGroupDetails { group_id } => {
+            state.consumer_groups_state.current_detail = None;
+            state.consumer_groups_state.detail_error = None;
+            state.consumer_groups_state.detail_tab = Default::default();
+            Command::FetchConsumerGroupDetails(group_id.clone())
         }
         _ => Command::None,
     }

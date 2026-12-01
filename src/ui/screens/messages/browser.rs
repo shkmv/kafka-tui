@@ -56,6 +56,16 @@ impl MessageBrowserScreen {
             .style(THEME.muted_style())
             .alignment(Alignment::Right);
         frame.render_widget(count_widget, chunks[1]);
+
+        if let Some(warning) = &state.messages_state.warning {
+            if inner.height >= 2 {
+                let status = Rect::new(inner.x, inner.y + 1, inner.width, 1);
+                frame.render_widget(
+                    Paragraph::new(format!(" Incomplete read: {warning}")).style(THEME.warning_style()),
+                    status,
+                );
+            }
+        }
     }
 
     fn render_list(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -77,8 +87,13 @@ impl MessageBrowserScreen {
         }
 
         if state.messages_state.messages.is_empty() {
-            let empty = Paragraph::new("No messages. Press 'p' to produce a message.")
-                .style(THEME.muted_style())
+            let (message, style) = if state.messages_state.warning.is_some() {
+                ("Unable to read messages. Press F5 to retry.", THEME.warning_style())
+            } else {
+                ("No messages. Press 'p' to produce a message.", THEME.muted_style())
+            };
+            let empty = Paragraph::new(message)
+                .style(style)
                 .alignment(Alignment::Center)
                 .block(block);
             frame.render_widget(empty, area);
@@ -108,26 +123,16 @@ impl MessageBrowserScreen {
                     .map(|ts| ts.format("%H:%M:%S").to_string())
                     .unwrap_or_else(|| "-".to_string());
 
-                let key = msg.key.as_deref().unwrap_or("-").to_string();
-                let key_display = if key.len() > 15 {
-                    format!("{}...", &key[..12])
-                } else {
-                    key
-                };
-
-                let value_preview = if msg.value.len() > 50 {
-                    format!("{}...", &msg.value[..47])
-                } else {
-                    msg.value.clone()
-                };
-                // Replace newlines for preview
-                let value_preview = value_preview.replace('\n', " ");
+                let key = msg.key.as_deref().unwrap_or("-");
+                let value_preview: String = msg.value.chars().take(50)
+                    .map(|c| if matches!(c, '\n' | '\r') { ' ' } else { c })
+                    .collect();
 
                 Row::new(vec![
                     Cell::from(format!(" {}", msg.partition)).style(THEME.partition_style()),
                     Cell::from(msg.offset.to_string()).style(THEME.offset_style()),
                     Cell::from(timestamp),
-                    Cell::from(key_display),
+                    Cell::from(key),
                     Cell::from(value_preview),
                 ])
                 .height(1)

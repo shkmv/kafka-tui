@@ -103,7 +103,6 @@ impl ConsumerGroupsListScreen {
             Cell::from(" Group ID").style(THEME.table_header_style()),
             Cell::from("State").style(THEME.table_header_style()),
             Cell::from("Members").style(THEME.table_header_style()),
-            Cell::from("Lag").style(THEME.table_header_style()),
         ])
         .height(1);
 
@@ -112,13 +111,11 @@ impl ConsumerGroupsListScreen {
             .iter()
             .map(|group| {
                 let state_style = THEME.consumer_group_state_style(&group.state);
-                let lag_style = THEME.lag_style(group.total_lag);
 
                 Row::new(vec![
                     Cell::from(format!(" {}", group.group_id)),
                     Cell::from(group.state.clone()).style(state_style),
                     Cell::from(group.members_count.to_string()),
-                    Cell::from(group.total_lag.to_string()).style(lag_style),
                 ])
                 .height(1)
             })
@@ -128,7 +125,6 @@ impl ConsumerGroupsListScreen {
             Constraint::Min(30),
             Constraint::Length(20),
             Constraint::Length(10),
-            Constraint::Length(15),
         ];
 
         let table = Table::new(rows, widths)

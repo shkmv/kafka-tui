@@ -1,4 +1,4 @@
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::actions::Action;
 use crate::app::state::{
@@ -40,6 +40,16 @@ impl EventHandler {
             return modal_key_binding(key, modal);
         }
 
+        if !state.ui_state.sidebar_focused && key.code == KeyCode::Tab
+            && key.modifiers == KeyModifiers::NONE
+        {
+            match state.active_screen {
+                Screen::TopicDetails { .. } => return Some(Action::SwitchTopicDetailTab),
+                Screen::ConsumerGroupDetails { .. } => return Some(Action::SwitchConsumerGroupDetailTab),
+                _ => {}
+            }
+        }
+
         // 3. Try global key bindings first
         if let Some(action) = global_key_binding(key) {
             return Some(action);
@@ -55,6 +65,9 @@ impl EventHandler {
     }
 
     fn topic_details_keys(key: KeyEvent, state: &AppState) -> Option<Action> {
+        if state.ui_state.sidebar_focused || key.modifiers != KeyModifiers::NONE {
+            return None;
+        }
         let Screen::TopicDetails { topic_name } = &state.active_screen else {
             return None;
         };
@@ -64,8 +77,8 @@ impl EventHandler {
                 // Add partitions - need current partition count
                 let current_count = state.topics_state.current_detail
                     .as_ref()
-                    .map(|d| d.partitions.len() as i32)
-                    .unwrap_or(1);
+                    .filter(|d| d.name == *topic_name)
+                    .map(|d| d.partitions.len() as i32)?;
                 Some(Action::ShowModal(ModalType::AddPartitionsForm(
                     AddPartitionsFormState::new(topic_name.clone(), current_count)
                 )))
@@ -74,8 +87,8 @@ impl EventHandler {
                 // Edit config - need current config
                 let configs = state.topics_state.current_detail
                     .as_ref()
-                    .map(|d| d.config.clone())
-                    .unwrap_or_default();
+                    .filter(|d| d.name == *topic_name && !d.config.is_empty())
+                    .map(|d| d.config.clone())?;
                 Some(Action::ShowModal(ModalType::AlterConfigForm(
                     AlterConfigFormState::new(topic_name.clone(), configs)
                 )))
@@ -98,6 +111,36 @@ mod tests {
 
     fn make_key_event(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new_with_kind(code, modifiers, KeyEventKind::Press)
+    }
+
+    #[test]
+    fn backspace_removes_a_unicode_character() {
+        use crate::app::state::InputAction;
+
+        let mut state = AppState::default();
+        state.ui_state.active_modal = Some(ModalType::Input {
+            title: "Filter".into(),
+            placeholder: String::new(),
+            value: "café".into(),
+            action: InputAction::FilterTopics,
+        });
+        let key = make_key_event(KeyCode::Backspace, KeyModifiers::NONE);
+        assert!(matches!(EventHandler::handle_key_event(key, &state),
+            Some(Action::UpdateModalInput(value)) if value == "caf"));
+    }
+
+    #[test]
+    fn tab_switches_details_unless_sidebar_is_focused() {
+        let mut state = AppState {
+            active_screen: Screen::TopicDetails { topic_name: "example".into() },
+            ..Default::default()
+        };
+        let tab = make_key_event(KeyCode::Tab, KeyModifiers::NONE);
+        assert!(matches!(EventHandler::handle_key_event(tab, &state), Some(Action::SwitchTopicDetailTab)));
+        state.active_screen = Screen::ConsumerGroupDetails { group_id: "example".into() };
+        assert!(matches!(EventHandler::handle_key_event(tab, &state), Some(Action::SwitchConsumerGroupDetailTab)));
+        state.ui_state.sidebar_focused = true;
+        assert!(matches!(EventHandler::handle_key_event(tab, &state), Some(Action::FocusContent)));
     }
 
     #[test]

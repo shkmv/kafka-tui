@@ -1,24 +1,27 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rdkafka::admin::{
-    AdminClient, AdminOptions, AlterConfig, NewPartitions,
-    NewTopic, ResourceSpecifier, TopicReplication,
+    AdminClient, AdminOptions, NewPartitions,
+    NewTopic, TopicReplication,
 };
 use rdkafka::client::ClientContext;
 use rdkafka::config::{ClientConfig, RDKafkaLogLevel};
 use rdkafka::consumer::{BaseConsumer, Consumer, ConsumerContext};
+use rdkafka::error::KafkaError;
 use rdkafka::message::{Headers, Message};
 use rdkafka::producer::{FutureProducer, FutureRecord, ProducerContext};
-use rdkafka::TopicPartitionList;
+use rdkafka::{Offset, TopicPartitionList};
 
 use crate::app::state::{
     BrokerInfo, ConsumerGroupDetail, ConsumerGroupInfo, GroupMember, KafkaMessage, OffsetMode,
-    PartitionInfo, PartitionOffset, TopicDetail, TopicInfo, TopicPartition,
+    MessageBatch, PartitionInfo, PartitionOffset, TopicDetail, TopicInfo, TopicPartition,
 };
 use crate::error::{AppError, AppResult};
 use crate::kafka::config::{KafkaConfig, KafkaSaslMechanism, SecurityConfig};
+
+use super::admin_ffi::{self, PartitionOffsets};
 
 /// Custom Kafka context that routes rdkafka logs to tracing.
 #[derive(Clone)]
@@ -37,7 +40,7 @@ impl ClientContext for LoggingContext {
                 tracing::warn!(target: "rdkafka", facility = fac, "{}", msg);
             }
             RDKafkaLogLevel::Info => {
-                tracing::debug!(target: "rdkafka", facility = fac, "{}", msg);
+                tracing::info!(target: "rdkafka", facility = fac, "{}", msg);
             }
             RDKafkaLogLevel::Debug => {
                 tracing::debug!(target: "rdkafka", facility = fac, "{}", msg);
@@ -80,14 +83,22 @@ impl KafkaClient {
             .create_with_context(LoggingContext)
             .map_err(|e| AppError::Kafka(format!("Producer: {}", e)))?;
 
-        let consumer = Arc::new(Self::create_metadata_consumer(&config)?);
+        let consumer = Arc::new(Self::create_consumer(&config, false)?);
 
         Ok(Arc::new(Self { config, admin, producer, consumer }))
     }
 
     fn base_config(config: &KafkaConfig) -> ClientConfig {
         let mut client_config = ClientConfig::new();
+        let log_level = if tracing::enabled!(target: "rdkafka", tracing::Level::DEBUG) {
+            RDKafkaLogLevel::Debug
+        } else if tracing::enabled!(target: "rdkafka", tracing::Level::INFO) {
+            RDKafkaLogLevel::Info
+        } else {
+            RDKafkaLogLevel::Warning
+        };
         client_config
+            .set_log_level(log_level)
             .set("bootstrap.servers", &config.brokers)
             .set("socket.timeout.ms", config.connection_timeout_ms.to_string())
             .set("request.timeout.ms", config.request_timeout_ms.to_string())
@@ -144,26 +155,19 @@ impl KafkaClient {
         client_config
     }
 
-    /// Create a consumer for metadata-only queries (no assign/poll).
-    fn create_metadata_consumer(
-        config: &KafkaConfig,
-    ) -> AppResult<BaseConsumer<LoggingContext>> {
-        Self::create_consumer(config, None)
-    }
-
-    /// Create a consumer with an optional group.id override.
     fn create_consumer(
         config: &KafkaConfig,
-        group_id_override: Option<&str>,
+        partition_eof: bool,
     ) -> AppResult<BaseConsumer<LoggingContext>> {
-        let group_id = group_id_override
-            .or(config.consumer_group.as_deref())
-            .unwrap_or("kafka-tui-temp");
+        let group_id = config.consumer_group.as_deref().unwrap_or("kafka-tui-temp");
         Self::base_config(config)
             .set("group.id", group_id)
             .set("enable.auto.commit", "false")
+            .set("auto.offset.reset", "error")
+            .set("allow.auto.create.topics", "false")
+            .set("enable.partition.eof", if partition_eof { "true" } else { "false" })
             .create_with_context(LoggingContext)
-            .map_err(|e| AppError::Kafka(format!("Consumer: {}", e)))
+            .map_err(|e| AppError::Kafka(format!("Consumer: {e}")))
     }
 
     pub async fn test_connection(&self) -> AppResult<()> {
@@ -182,7 +186,7 @@ impl KafkaClient {
         let consumer = self.consumer.clone();
         tokio::task::spawn_blocking(move || {
             let metadata = consumer
-                .fetch_metadata(None, Duration::from_secs(30))
+                .fetch_metadata(None, Duration::from_secs(5))
                 .map_err(|e| AppError::Kafka(format!("Metadata fetch failed: {}", e)))?;
 
             let mut topics: Vec<_> = metadata.topics().iter().map(|t| {
@@ -246,82 +250,138 @@ impl KafkaClient {
         offset_mode: OffsetMode,
         partition: Option<i32>,
         limit: usize,
-    ) -> AppResult<Vec<KafkaMessage>> {
-        debug_assert!(!topic.is_empty(), "topic must not be empty");
-        debug_assert!(limit > 0, "limit must be positive");
-        tracing::debug!(topic, ?offset_mode, ?partition, limit, "Fetching messages");
+    ) -> AppResult<MessageBatch> {
+        if limit == 0 {
+            return Ok(MessageBatch::default());
+        }
         let config = self.config.clone();
         let topic = topic.to_string();
 
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_consumer(&config, None)?;
-
-            let metadata = consumer
-                .fetch_metadata(Some(&topic), Duration::from_secs(10))
-                .map_err(|e| AppError::Kafka(format!("Topic metadata: {}", e)))?;
-
-            let topic_meta = metadata.topics().first()
-                .ok_or_else(|| AppError::Kafka("Topic not found".into()))?;
-
-            let partitions: Vec<i32> = partition
-                .map(|p| vec![p])
-                .unwrap_or_else(|| topic_meta.partitions().iter().map(|p| p.id()).collect());
-
-            let mut tpl = TopicPartitionList::new();
-            for &p in &partitions {
-                tpl.add_partition(&topic, p);
-                let offset = match &offset_mode {
-                    OffsetMode::Earliest => rdkafka::Offset::Beginning,
-                    OffsetMode::Specific(o) => rdkafka::Offset::Offset(*o),
-                    OffsetMode::Timestamp(ts) => rdkafka::Offset::Offset(ts.timestamp_millis()),
-                    OffsetMode::Latest => {
-                        let (low, high) = consumer
-                            .fetch_watermarks(&topic, p, Duration::from_secs(10))
-                            .map_err(|e| AppError::Kafka(format!("Watermarks: {}", e)))?;
-                        tracing::debug!(
-                            topic, partition = p,
-                            low_watermark = low, high_watermark = high,
-                            "Watermark fetched",
-                        );
-                        rdkafka::Offset::Offset((high - limit as i64).max(low))
-                    }
-                };
-                tpl.set_partition_offset(&topic, p, offset)
-                    .map_err(|e| AppError::Kafka(format!("Set offset: {}", e)))?;
+            let consumer = Self::create_consumer(&config, true)?;
+            let partitions = topic_partitions(&consumer, &topic)?;
+            let partitions: Vec<_> = partitions.into_iter()
+                .filter(|p| partition.is_none_or(|id| id == p.id))
+                .map(|p| p.id)
+                .collect();
+            if partitions.is_empty() {
+                return Err(AppError::Kafka("No matching partitions".into()));
             }
 
-            consumer.assign(&tpl)
-                .map_err(|e| AppError::Kafka(format!("Assign: {}", e)))?;
-
-            let mut messages = Vec::with_capacity(limit);
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let mut consecutive_nones: u32 = 0;
-
-            while messages.len() < limit && std::time::Instant::now() < deadline {
-                match consumer.poll(Duration::from_millis(100)) {
-                    Some(Ok(msg)) => {
-                        messages.push(Self::parse_message(&msg));
-                        consecutive_nones = 0;
-                    }
-                    Some(Err(e)) => {
-                        tracing::warn!(topic, error = %e, "Poll error");
-                    }
-                    None if messages.is_empty() => continue,
-                    None => {
-                        consecutive_nones += 1;
-                        if consecutive_nones >= 5 {
-                            break;
+            let latest = offset_mode == OffsetMode::Latest;
+            let batch_offsets = |offset| {
+                list_offsets(&consumer, partitions.iter().map(|&id| (topic.as_str(), id)), offset)
+            };
+            let mut ends = if latest {
+                batch_offsets(Offset::End)?
+            } else {
+                HashMap::new()
+            };
+            let mut starts = match offset_mode {
+                OffsetMode::Latest => batch_offsets(Offset::Beginning)?,
+                OffsetMode::Timestamp(ts) => batch_offsets(Offset::Offset(ts.timestamp_millis().max(0)))?,
+                _ => HashMap::new(),
+            };
+            let mut assignment = TopicPartitionList::new();
+            let mut pending = HashMap::new();
+            let mut batch = MessageBatch::default();
+            for id in partitions {
+                let offset = match offset_mode {
+                    OffsetMode::Earliest => Offset::Beginning,
+                    OffsetMode::Specific(offset) => Offset::Offset(offset),
+                    OffsetMode::Timestamp(_) => match take_offset(&mut starts, &topic, id) {
+                        Ok(offset) if offset >= 0 => Offset::Offset(offset),
+                        Ok(_) => continue,
+                        Err(error) => {
+                            batch.warning.get_or_insert(error);
+                            continue;
+                        }
+                    },
+                    OffsetMode::Latest => {
+                        match take_offset(&mut starts, &topic, id)
+                            .and_then(|start| take_offset(&mut ends, &topic, id).map(|end| (start, end))) {
+                            Ok((start, end)) if start >= 0 && end >= start => {
+                                // shortcut: The last N offsets may include gaps. Page backward if the browser needs deeper compacted history.
+                                let window = i64::try_from(limit).unwrap_or(i64::MAX);
+                                let offset = (end.saturating_sub(window)).max(start);
+                                if offset == end {
+                                    continue;
+                                }
+                                pending.insert(id, end);
+                                Offset::Offset(offset)
+                            }
+                            Ok(_) => {
+                                batch.warning.get_or_insert_with(|| format!("{topic}[{id}]: invalid offset bounds"));
+                                continue;
+                            }
+                            Err(error) => {
+                                batch.warning.get_or_insert(error);
+                                continue;
+                            }
                         }
                     }
+                };
+                if !latest {
+                    pending.insert(id, i64::MAX);
+                }
+                assignment.add_partition_offset(&topic, id, offset)?;
+            }
+
+            if assignment.count() == 0 {
+                return Ok(batch);
+            }
+            consumer.assign(&assignment)?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut recent = BTreeMap::new();
+            let mut transient_error = None;
+
+            while !pending.is_empty() && batch.messages.len() < limit {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    batch.warning.get_or_insert_with(|| {
+                        transient_error.unwrap_or_else(|| "Timed out reading some partitions".into())
+                    });
+                    break;
+                }
+                match consumer.poll(remaining.min(Duration::from_millis(100))) {
+                    Some(Ok(record)) => {
+                        let id = record.partition();
+                        let Some(&end) = pending.get(&id) else { continue };
+                        if record.offset() >= end {
+                            pending.remove(&id);
+                            continue;
+                        }
+                        let message = Self::parse_message(&record);
+                        if latest {
+                            keep_recent(&mut recent, message, limit);
+                            if record.offset() + 1 == end {
+                                pending.remove(&id);
+                            }
+                        } else {
+                            batch.messages.push(message);
+                        }
+                    }
+                    Some(Err(KafkaError::PartitionEOF(id))) => {
+                        pending.remove(&id);
+                    }
+                    Some(Err(error @ KafkaError::Global(_))) => {
+                        transient_error = Some(error.to_string());
+                    }
+                    Some(Err(error)) => {
+                        batch.warning.get_or_insert_with(|| error.to_string());
+                        break;
+                    }
+                    None => {}
                 }
             }
 
-            tracing::debug!(topic, fetched = messages.len(), "Messages fetched");
-            consumer.unassign().ok();
-            Ok(messages)
+            if latest {
+                batch.messages = recent.into_values().rev().collect();
+            }
+            Ok(batch)
         })
         .await
-        .map_err(|e| AppError::Kafka(format!("Fetch messages task failed: {}", e)))?
+        .map_err(|e| AppError::Kafka(format!("Fetch messages task failed: {e}")))?
     }
 
     fn parse_message(msg: &rdkafka::message::BorrowedMessage<'_>) -> KafkaMessage {
@@ -376,7 +436,7 @@ impl KafkaClient {
         let consumer = self.consumer.clone();
         tokio::task::spawn_blocking(move || {
             let groups = consumer.client()
-                .fetch_group_list(None, Duration::from_secs(30))
+                .fetch_group_list(None, Duration::from_secs(5))
                 .map_err(|e| AppError::Kafka(format!("Fetch groups: {}", e)))?;
 
             Ok(groups.groups().iter()
@@ -386,7 +446,6 @@ impl KafkaClient {
                     state: g.state().into(),
                     members_count: g.members().len(),
                     topics: vec![],
-                    total_lag: 0,
                 })
                 .collect())
         })
@@ -402,36 +461,16 @@ impl KafkaClient {
             let consumer = self.consumer.clone();
             let topic_name = topic_name.clone();
             move || {
-                let metadata = consumer
-                    .fetch_metadata(Some(&topic_name), Duration::from_secs(10))
-                    .map_err(|e| AppError::Kafka(format!("Metadata fetch: {}", e)))?;
-
-                let topic_meta = metadata.topics().first()
-                    .ok_or_else(|| AppError::Kafka("Topic not found".into()))?;
-
-                let mut partitions = Vec::new();
-                for p in topic_meta.partitions() {
-                    let (low, high) = match consumer
-                        .fetch_watermarks(&topic_name, p.id(), Duration::from_secs(5))
-                    {
-                        Ok(wm) => wm,
-                        Err(e) => {
-                            tracing::warn!(
-                                topic = topic_name, partition = p.id(),
-                                error = %e, "Failed to fetch watermarks, using 0"
-                            );
-                            (0, 0)
-                        }
-                    };
-
-                    partitions.push(PartitionInfo {
-                        id: p.id(),
-                        leader: p.leader(),
-                        replicas: p.replicas().to_vec(),
-                        isr: p.isr().to_vec(),
-                        low_watermark: low,
-                        high_watermark: high,
-                    });
+                let mut partitions = topic_partitions(&consumer, &topic_name)?;
+                let bounds = |offset| {
+                    list_offsets(&consumer, partitions.iter().map(|p| (topic_name.as_str(), p.id)), offset)
+                        .unwrap_or_default()
+                };
+                let mut starts = bounds(Offset::Beginning);
+                let mut ends = bounds(Offset::End);
+                for partition in &mut partitions {
+                    partition.low_watermark = take_offset(&mut starts, &topic_name, partition.id).ok();
+                    partition.high_watermark = take_offset(&mut ends, &topic_name, partition.id).ok();
                 }
 
                 partitions.sort_by_key(|p| p.id);
@@ -464,7 +503,7 @@ impl KafkaClient {
     async fn get_topic_config(&self, topic_name: &str) -> AppResult<Vec<(String, String)>> {
         use rdkafka::admin::ResourceSpecifier;
 
-        let opts = AdminOptions::new().operation_timeout(Some(Duration::from_secs(10)));
+        let opts = AdminOptions::new().request_timeout(Some(Duration::from_secs(5)));
         let resource = ResourceSpecifier::Topic(topic_name);
 
         let results = self.admin.describe_configs([&resource], &opts).await
@@ -500,7 +539,7 @@ impl KafkaClient {
             let group_id = group_id_owned.clone();
             move || {
                 let groups = consumer.client()
-                    .fetch_group_list(Some(&group_id), Duration::from_secs(10))
+                    .fetch_group_list(Some(&group_id), Duration::from_secs(5))
                     .map_err(|e| AppError::Kafka(format!("Fetch group: {}", e)))?;
 
                 let group = groups.groups().iter()
@@ -523,17 +562,7 @@ impl KafkaClient {
         .await
         .map_err(|e| AppError::Kafka(format!("Get group details task failed: {}", e)))??;
 
-        // Get committed offsets for the group
-        let offsets = match self.get_group_offsets(&group_id_owned).await {
-            Ok(offsets) => offsets,
-            Err(e) => {
-                tracing::warn!(
-                    group_id = group_id_owned, error = %e,
-                    "Failed to fetch group offsets"
-                );
-                vec![]
-            }
-        };
+        let offsets = self.get_group_offsets(&group_id_owned).await.map_err(|e| e.to_string());
 
         Ok(ConsumerGroupDetail {
             group_id: group_id_owned,
@@ -604,54 +633,22 @@ impl KafkaClient {
     }
 
     async fn get_group_offsets(&self, group_id: &str) -> AppResult<Vec<PartitionOffset>> {
-        let config = self.config.clone();
+        let consumer = self.consumer.clone();
         let group_id = group_id.to_string();
-
         tokio::task::spawn_blocking(move || {
-            let consumer = Self::create_consumer(
-                &config,
-                Some(&group_id),
-            )?;
-
-            let committed = consumer
-                .committed(Duration::from_secs(10))
-                .map_err(|e| AppError::Kafka(format!("Fetch committed: {}", e)))?;
-
-            let mut offsets = Vec::new();
-            for elem in committed.elements() {
-                let current_offset = match elem.offset() {
-                    rdkafka::Offset::Offset(o) => o,
-                    _ => continue,
-                };
-
-                // Get log end offset (high watermark)
-                let (_, high) = match consumer
-                    .fetch_watermarks(elem.topic(), elem.partition(), Duration::from_secs(5))
-                {
-                    Ok(wm) => wm,
-                    Err(e) => {
-                        tracing::warn!(
-                            topic = elem.topic(), partition = elem.partition(),
-                            error = %e, "Failed to fetch watermarks for lag, using 0"
-                        );
-                        (0, 0)
-                    }
-                };
-
-                offsets.push(PartitionOffset {
-                    topic: elem.topic().to_string(),
-                    partition: elem.partition(),
-                    current_offset,
-                    log_end_offset: high,
-                    lag: (high - current_offset).max(0),
-                });
-            }
-
+            let committed = admin_ffi::committed_offsets(consumer.client(), &group_id)?;
+            let mut ends = list_offsets(
+                &consumer, committed.iter().map(|(topic, id, _)| (topic.as_str(), *id)), Offset::End,
+            ).unwrap_or_default();
+            let mut offsets: Vec<_> = committed.into_iter().map(|(topic, partition, current_offset)| {
+                let log_end_offset = take_offset(&mut ends, &topic, partition).ok();
+                PartitionOffset { topic, partition, current_offset, log_end_offset }
+            }).collect();
             offsets.sort_by(|a, b| (&a.topic, a.partition).cmp(&(&b.topic, b.partition)));
             Ok(offsets)
         })
         .await
-        .map_err(|e| AppError::Kafka(format!("Get group offsets task failed: {}", e)))?
+        .map_err(|e| AppError::Kafka(format!("Get group offsets task failed: {e}")))?
     }
 
     pub async fn list_brokers(&self) -> AppResult<(Vec<BrokerInfo>, Option<String>)> {
@@ -661,7 +658,10 @@ impl KafkaClient {
                 .fetch_metadata(None, Duration::from_secs(10))
                 .map_err(|e| AppError::Kafka(format!("Metadata fetch: {}", e)))?;
 
-            let controller_id = metadata.orig_broker_id();
+            // The metadata fetch above populated the client's controller cache.
+            let controller_id = unsafe {
+                rdkafka::bindings::rd_kafka_controllerid(consumer.client().native_ptr(), 0)
+            };
 
             let brokers: Vec<BrokerInfo> = metadata.brokers().iter().map(|b| {
                 BrokerInfo {
@@ -708,61 +708,148 @@ impl KafkaClient {
         topic: &str,
         configs: &[(String, String)],
     ) -> AppResult<()> {
-        debug_assert!(!topic.is_empty(), "topic must not be empty");
-        debug_assert!(!configs.is_empty(), "configs must not be empty");
-        let resource = ResourceSpecifier::Topic(topic);
-        let alter_config = configs.iter().fold(
-            AlterConfig::new(resource),
-            |acc, (k, v)| acc.set(k, v)
-        );
-
-        let opts = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
-
-        let results = self.admin.alter_configs(&[alter_config], &opts).await
-            .map_err(|e| AppError::Kafka(format!("Alter config failed: {}", e)))?;
-
-        for r in results {
-            if let Err((_, err)) = r {
-                return Err(AppError::Kafka(format!("Alter config failed: {:?}", err)));
-            }
+        if configs.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let consumer = self.consumer.clone();
+        let topic = topic.to_owned();
+        let configs = configs.to_owned();
+        tokio::task::spawn_blocking(move || admin_ffi::alter_topic_config(consumer.client(), &topic, &configs))
+            .await
+            .map_err(|e| AppError::Kafka(format!("Alter config task failed: {e}")))?
     }
 
-    /// Delete records (purge) from a topic up to specified offsets
+    /// Delete records before the requested offset in each partition.
     pub async fn delete_records(&self, topic: &str, before_offset: i64) -> AppResult<()> {
         if before_offset < 0 {
-            return Err(AppError::Kafka("Offset must be >= 0".into()));
+            return Err(AppError::InvalidInput("Offset must be >= 0".into()));
         }
-
         let consumer = self.consumer.clone();
-        let topic = topic.to_string();
+        let topic = topic.to_owned();
 
-        tokio::task::spawn_blocking(move || {
-            let metadata = consumer
-                .fetch_metadata(Some(&topic), Duration::from_secs(10))
-                .map_err(|e| AppError::Kafka(format!("Metadata fetch: {}", e)))?;
-
-            let topic_meta = metadata.topics().iter()
-                .find(|t| t.name() == topic)
-                .ok_or_else(|| AppError::Kafka("Topic not found".into()))?;
-
-            let mut tpl = TopicPartitionList::new();
-            for p in topic_meta.partitions() {
-                let (_, high) = consumer
-                    .fetch_watermarks(&topic, p.id(), Duration::from_secs(5))
-                    .map_err(|e| AppError::Kafka(format!("Fetch watermarks: {}", e)))?;
-
-                let offset = before_offset.min(high);
-                tpl.add_partition_offset(&topic, p.id(), rdkafka::Offset::Offset(offset))
-                    .map_err(|e| AppError::Kafka(format!("Set offset: {}", e)))?;
+        let assignment = tokio::task::spawn_blocking(move || {
+            let partitions = topic_partitions(&consumer, &topic)?;
+            if partitions.is_empty() {
+                return Err(AppError::Kafka("Topic has no partitions".into()));
             }
 
-            // Get raw pointer to pass to the FFI module
-            let client_ptr = consumer.client().native_ptr() as usize;
-            super::admin_ffi::delete_records(client_ptr, tpl, 30_000)
+            let mut assignment = TopicPartitionList::new();
+            let purge_all = before_offset == i64::MAX;
+            let mut ends = if purge_all {
+                HashMap::new()
+            } else {
+                list_offsets(&consumer, partitions.iter().map(|p| (topic.as_str(), p.id)), Offset::End)?
+            };
+            for partition in partitions {
+                let offset = if purge_all {
+                    Offset::End
+                } else {
+                    let end = take_offset(&mut ends, &topic, partition.id).map_err(AppError::Kafka)?;
+                    Offset::Offset(before_offset.min(end))
+                };
+                assignment.add_partition_offset(&topic, partition.id, offset)?;
+            }
+            Ok::<_, AppError>(assignment)
         })
         .await
-        .map_err(|e| AppError::Kafka(format!("DeleteRecords task failed: {}", e)))?
+        .map_err(|e| AppError::Kafka(format!("DeleteRecords task failed: {e}")))??;
+
+        let options = AdminOptions::new().request_timeout(Some(Duration::from_secs(10)));
+        let result = self.admin.delete_records(&assignment, &options).await?;
+        check_delete_results(&assignment, &result)
+    }
+}
+
+fn topic_partitions(
+    consumer: &BaseConsumer<LoggingContext>,
+    topic: &str,
+) -> AppResult<Vec<PartitionInfo>> {
+    let metadata = consumer.fetch_metadata(Some(topic), Duration::from_secs(5))?;
+    let topic = metadata
+        .topics()
+        .iter()
+        .find(|entry| entry.name() == topic)
+        .ok_or_else(|| AppError::Kafka(format!("Topic '{topic}' not found")))?;
+    if let Some(error) = topic.error() {
+        let error = rdkafka::types::RDKafkaErrorCode::from(error);
+        return Err(AppError::Kafka(format!("{}: {error}", topic.name())));
+    }
+    Ok(topic.partitions().iter().map(|p| PartitionInfo {
+        id: p.id(),
+        leader: p.leader(),
+        replicas: p.replicas().to_vec(),
+        isr: p.isr().to_vec(),
+        low_watermark: None,
+        high_watermark: None,
+    }).collect())
+}
+
+fn list_offsets<'a>(
+    consumer: &BaseConsumer<LoggingContext>,
+    partitions: impl IntoIterator<Item = (&'a str, i32)>,
+    offset: Offset,
+) -> AppResult<PartitionOffsets> {
+    let mut list = TopicPartitionList::new();
+    for (topic, partition) in partitions {
+        list.add_partition_offset(topic, partition, offset)?;
+    }
+    admin_ffi::list_offsets(consumer.client(), &list)
+}
+
+fn take_offset(offsets: &mut PartitionOffsets, topic: &str, id: i32) -> Result<i64, String> {
+    offsets.remove(&(topic.to_owned(), id))
+        .unwrap_or_else(|| Err("missing partition offset".into()))
+        .map_err(|error| format!("{topic}[{id}]: {error}"))
+}
+
+fn keep_recent(
+    recent: &mut BTreeMap<(Option<chrono::DateTime<chrono::Utc>>, i32, i64), KafkaMessage>,
+    message: KafkaMessage,
+    limit: usize,
+) {
+    recent.insert((message.timestamp, message.partition, message.offset), message);
+    if recent.len() > limit {
+        recent.pop_first();
+    }
+}
+
+fn check_delete_results(request: &TopicPartitionList, result: &TopicPartitionList) -> AppResult<()> {
+    let failed: Vec<_> = request.elements().iter().filter_map(|partition| {
+        let topic = partition.topic();
+        let id = partition.partition();
+        let error = match result.find_partition(topic, id) {
+            Some(element) => element.error().err()?.to_string(),
+            None => "missing result".into(),
+        };
+        Some(format!("{topic}[{id}]: {error}"))
+    }).collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(AppError::Kafka(format!(
+        "Purge failed for {} of {} partitions ({})",
+        failed.len(), request.count(), failed.join("; "),
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn purge_reports_partial_partition_failure() {
+        let mut request = TopicPartitionList::new();
+        request.add_partition("sample", 0);
+        request.add_partition("sample", 1);
+        let result = request.clone();
+
+        // The test list owns the initialized entry until both checks complete.
+        unsafe {
+            (*(*result.ptr()).elems.add(1)).err =
+                rdkafka::bindings::rd_kafka_resp_err_t::RD_KAFKA_RESP_ERR_NOT_LEADER_FOR_PARTITION;
+        }
+        let error = check_delete_results(&request, &result).unwrap_err().to_string();
+        assert!(error.contains("1 of 2 partitions"));
+        assert!(error.contains("sample[1]"));
     }
 }

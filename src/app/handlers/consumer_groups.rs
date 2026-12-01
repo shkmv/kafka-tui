@@ -46,19 +46,25 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
         }
 
         Action::ViewConsumerGroupDetails(id) => {
-            state.push_screen();
-            state.consumer_groups_state.current_detail = None;
-            state.consumer_groups_state.detail_tab = ConsumerGroupDetailTab::default();
-            state.active_screen = Screen::ConsumerGroupDetails { group_id: id.clone() };
-            Some(Command::FetchConsumerGroupDetails(id.clone()))
+            let screen = Screen::ConsumerGroupDetails { group_id: id.clone() };
+            if state.active_screen == screen {
+                state.consumer_groups_state.detail_error = None;
+                Some(Command::FetchConsumerGroupDetails(id.clone()))
+            } else {
+                super::navigation::handle(state, &Action::Navigate(screen))
+            }
         }
 
         Action::ConsumerGroupDetailsFetched(detail) => {
-            state.consumer_groups_state.current_detail = Some(detail.clone());
+            if matches!(&state.active_screen, Screen::ConsumerGroupDetails { group_id } if *group_id == detail.group_id) {
+                state.consumer_groups_state.current_detail = Some(detail.clone());
+                state.consumer_groups_state.detail_error = None;
+            }
             Some(Command::None)
         }
 
         Action::ConsumerGroupDetailsFetchFailed(e) => {
+            state.consumer_groups_state.detail_error = Some(e.clone());
             toast(state, e, Level::Error);
             Some(Command::None)
         }

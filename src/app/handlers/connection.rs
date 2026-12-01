@@ -1,19 +1,14 @@
 //! Connection-related action handlers.
 
 use crate::app::actions::{Action, Command};
-use crate::app::state::{AppState, ConfirmAction, ConnectionStatus, Level, ModalType, Screen};
+use crate::app::state::{AppState, ConfirmAction, ConnectionProfile, ConnectionStatus, Level, ModalType, Screen};
 
 use super::super::update::toast;
 
 /// Handle connection actions.
 pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
     match action {
-        Action::Connect(profile) => {
-            state.connection.status = ConnectionStatus::Connecting;
-            state.connection.active_profile = Some(profile.clone());
-            toast(state, &format!("Connecting to {}...", profile.brokers), Level::Info);
-            Some(Command::ConnectToKafka(profile.clone()))
-        }
+        Action::Connect(profile) => Some(connect(state, profile.clone())),
 
         Action::ConnectionSuccess => {
             state.connection.status = ConnectionStatus::Connected;
@@ -82,4 +77,11 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
 
         _ => None,
     }
+}
+
+pub(super) fn connect(state: &mut AppState, profile: ConnectionProfile) -> Command {
+    state.connection.status = ConnectionStatus::Connecting;
+    state.connection.active_profile = Some(profile.clone());
+    toast(state, &format!("Connecting to {}...", profile.brokers), Level::Info);
+    Command::ConnectToKafka(profile)
 }

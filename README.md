@@ -2,20 +2,20 @@
 
 A terminal user interface for Apache Kafka.
 
-![Rust](https://img.shields.io/badge/rust-1.83%2B-orange)
+![Rust](https://img.shields.io/badge/rust-1.92%2B-orange)
 ![Edition](https://img.shields.io/badge/edition-2021-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ## Features
 
 - **Topics**: Browse, create, delete, purge topics
-- **Messages**: View, produce, consume messages in real-time
+- **Messages**: Browse recent messages, refresh on demand, and produce records
 - **Consumer Groups**: Monitor groups, members, offsets and lag
 - **Brokers**: View cluster broker information
 - **Partitions**: Add partitions, view partition details
 - **Configuration**: View and modify topic configurations
 - **Multiple Connections**: Save connection profiles with SASL/SSL support
-- **Vim-style Navigation**: j/k, g/G, Ctrl+D/U
+- **Vim-style Navigation**: j/k, g/G, PageDown/PageUp
 - **Filtering**: Search topics and consumer groups
 - **Logs**: Built-in application log viewer
 
@@ -23,7 +23,7 @@ A terminal user interface for Apache Kafka.
 
 ### Prerequisites
 
-- Rust 1.83+
+- Rust 1.92+
 - CMake
 - OpenSSL development headers
 - libsasl2 (for SASL authentication)
@@ -49,7 +49,7 @@ brew install cmake openssl
 ### Build from source
 
 ```bash
-git clone https://github.com/yourname/kafka-tui
+git clone https://github.com/shkmv/kafka-tui
 cd kafka-tui
 cargo install --path .
 ```
@@ -87,7 +87,10 @@ On the Welcome screen:
 
 ## Connection Profiles
 
-Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
+Profiles are stored as JSON in the platform configuration directory. On Linux the
+default is `~/.config/kafka-tui/connections.json` and `XDG_CONFIG_HOME` can override it.
+Saved profiles prompt for passwords on connect. The app removes passwords from
+existing profiles when it reads them.
 
 ### Supported Authentication
 
@@ -106,7 +109,7 @@ Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
 |-----|--------|
 | `q` / `Ctrl+C` | Quit |
 | `?` / `F1` | Show help |
-| `Tab` | Switch to content panel |
+| `Tab` | Focus content, or switch tabs in a focused details screen |
 | `Shift+Tab` | Switch to sidebar |
 | `Esc` | Go back / Close modal |
 | `1` | Go to Topics |
@@ -122,8 +125,8 @@ Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
 | `k` / `↑` | Move up |
 | `g` / `Home` | Go to top |
 | `G` / `End` | Go to bottom |
-| `Ctrl+D` / `PageDown` | Page down |
-| `Ctrl+U` / `PageUp` | Page up |
+| `PageDown` | Page down |
+| `PageUp` | Page up |
 | `Enter` | Select / Confirm |
 
 ### Topics Screen
@@ -133,7 +136,6 @@ Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
 | `Enter` / `m` | View messages |
 | `i` | View topic details |
 | `n` | Create new topic |
-| `d` | Delete topic |
 | `/` | Filter topics |
 | `Ctrl+L` | Clear filter |
 | `Ctrl+R` / `F5` | Refresh |
@@ -143,7 +145,8 @@ Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
 | Key | Action |
 |-----|--------|
 | `Tab` | Switch between Partitions/Config tabs |
-| `a` | Add partitions |
+| `p` | Add partitions |
+| `d` | Delete topic |
 | `e` | Edit configuration |
 | `x` | Purge messages |
 
@@ -153,7 +156,6 @@ Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
 |-----|--------|
 | `v` / `Enter` | Toggle message detail |
 | `p` | Produce message |
-| `c` | Start/stop consuming |
 | `Ctrl+R` / `F5` | Refresh |
 | `Ctrl+L` | Clear messages |
 
@@ -172,7 +174,7 @@ Profiles are stored in `~/.local/share/kafka-tui/kafka-tui.db` (SQLite).
 | Key | Action |
 |-----|--------|
 | `f` | Cycle log level filter |
-| `Ctrl+L` | Clear logs |
+| `c` | Clear logs |
 
 ### Welcome Screen
 
@@ -221,11 +223,20 @@ src/
 │   ├── client.rs     # Kafka client wrapper
 │   ├── admin_ffi.rs  # Low-level FFI operations
 │   └── config.rs     # Connection configuration
-├── storage/          # SQLite connection storage
+├── storage/          # Local JSON connection profiles
 └── ui/
     ├── screens/      # Screen renderers
     ├── components/   # Reusable UI components
     └── theme.rs      # Color theme
+```
+
+## Broker regression test
+
+Point the test at a disposable Kafka broker. It creates, modifies, purges, and
+deletes its own uniquely named topic.
+
+```sh
+KAFKA_TEST_BROKERS=127.0.0.1:9092 cargo test --locked --test kafka -- --ignored
 ```
 
 ## License

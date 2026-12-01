@@ -48,8 +48,12 @@ impl TopicDetailsScreen {
                 }
             }
             None => {
-                let loading = Paragraph::new("Loading...")
-                    .style(THEME.loading_style())
+                let (message, style) = match &state.topics_state.detail_error {
+                    Some(error) => (error.as_str(), THEME.error_style()),
+                    None => ("Loading...", THEME.loading_style()),
+                };
+                let loading = Paragraph::new(message)
+                    .style(style)
                     .alignment(Alignment::Center);
                 frame.render_widget(loading, chunks[1]);
             }
@@ -86,20 +90,20 @@ impl TopicDetailsScreen {
                 } else {
                     THEME.normal_style()
                 }),
-                Cell::from(format_number(p.low_watermark)).style(THEME.offset_style()),
-                Cell::from(format_number(p.high_watermark)).style(THEME.offset_style()),
-                Cell::from(format_number(msg_count)).style(THEME.info_style()),
+                Cell::from(format_offset(p.low_watermark)).style(THEME.offset_style()),
+                Cell::from(format_offset(p.high_watermark)).style(THEME.offset_style()),
+                Cell::from(format_offset(msg_count)).style(THEME.info_style()),
             ])
         }).collect();
 
         // Summary
-        let total_messages: i64 = detail.partitions.iter().map(|p| p.message_count()).sum();
+        let total_messages: Option<i64> = detail.partitions.iter().map(|p| p.message_count()).sum();
         let partition_count = detail.partitions.len();
 
         let summary = format!(
             " {} partitions | {} total messages",
             partition_count,
-            format_number(total_messages)
+            format_offset(total_messages)
         );
 
         let chunks = Layout::default()
@@ -180,4 +184,8 @@ fn format_number(n: i64) -> String {
     } else {
         n.to_string()
     }
+}
+
+fn format_offset(value: Option<i64>) -> String {
+    value.map(format_number).unwrap_or_else(|| "Unknown".into())
 }

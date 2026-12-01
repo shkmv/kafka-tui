@@ -80,7 +80,6 @@ fn handle_topic_list(state: &mut AppState, action: &Action) -> Option<Command> {
             partitions,
             replication_factor,
         } => {
-            state.ui_state.active_modal = None;
             state.topics_state.topics.push(TopicInfo {
                 name: name.clone(),
                 partition_count: *partitions,
@@ -89,7 +88,7 @@ fn handle_topic_list(state: &mut AppState, action: &Action) -> Option<Command> {
                 is_internal: false,
             });
             toast(state, &format!("Topic '{}' created", name), Level::Success);
-            Some(Command::None)
+            Some(Command::FetchTopicList)
         }
 
         Action::TopicCreateFailed(e) => {
@@ -100,7 +99,6 @@ fn handle_topic_list(state: &mut AppState, action: &Action) -> Option<Command> {
         Action::DeleteTopic(name) => Some(Command::DeleteKafkaTopic(name.clone())),
 
         Action::TopicDeleted(name) => {
-            state.ui_state.active_modal = None;
             toast(state, &format!("Topic '{}' deleted", name), Level::Success);
             Some(Command::FetchTopicList)
         }
@@ -118,38 +116,33 @@ fn handle_topic_list(state: &mut AppState, action: &Action) -> Option<Command> {
 fn handle_topic_detail(state: &mut AppState, action: &Action) -> Option<Command> {
     match action {
         Action::RequestViewTopicDetails => {
-            state
-                .topics_state
-                .selected_topic()
-                .map(|topic| topic.name.clone())
-                .map(|topic_name| {
-                    state.push_screen();
-                    state.topics_state.current_detail = None;
-                    state.topics_state.detail_tab = TopicDetailTab::default();
-                    state.active_screen = Screen::TopicDetails {
-                        topic_name: topic_name.clone(),
-                    };
-                    Command::FetchTopicDetails(topic_name)
-                })
+            let screen = state.topics_state.selected_topic().map(|topic| Screen::TopicDetails {
+                topic_name: topic.name.clone(),
+            });
+            screen.and_then(|screen| super::navigation::handle(state, &Action::Navigate(screen)))
                 .or(Some(Command::None))
         }
 
         Action::ViewTopicDetails(name) => {
-            state.push_screen();
-            state.topics_state.current_detail = None;
-            state.topics_state.detail_tab = TopicDetailTab::default();
-            state.active_screen = Screen::TopicDetails {
-                topic_name: name.clone(),
-            };
-            Some(Command::FetchTopicDetails(name.clone()))
+            let screen = Screen::TopicDetails { topic_name: name.clone() };
+            if state.active_screen == screen {
+                state.topics_state.detail_error = None;
+                Some(Command::FetchTopicDetails(name.clone()))
+            } else {
+                super::navigation::handle(state, &Action::Navigate(screen))
+            }
         }
 
         Action::TopicDetailsFetched(detail) => {
-            state.topics_state.current_detail = Some(detail.clone());
+            if matches!(&state.active_screen, Screen::TopicDetails { topic_name } if *topic_name == detail.name) {
+                state.topics_state.current_detail = Some(detail.clone());
+                state.topics_state.detail_error = None;
+            }
             Some(Command::None)
         }
 
         Action::TopicDetailsFetchFailed(e) => {
+            state.topics_state.detail_error = Some(e.clone());
             toast(state, e, Level::Error);
             Some(Command::None)
         }
@@ -162,21 +155,9 @@ fn handle_topic_detail(state: &mut AppState, action: &Action) -> Option<Command>
             Some(Command::None)
         }
 
-        Action::ViewTopicMessages(name) => {
-            state.push_screen();
-            state.messages_state.current_topic = Some(name.clone());
-            state.messages_state.messages.clear();
-            state.messages_state.selected_index = 0;
-            state.active_screen = Screen::Messages {
-                topic_name: name.clone(),
-            };
-            Some(Command::FetchMessages {
-                topic: name.clone(),
-                offset_mode: state.messages_state.offset_mode.clone(),
-                partition: state.messages_state.partition_filter,
-                limit: 100,
-            })
-        }
+        Action::ViewTopicMessages(name) => super::navigation::handle(
+            state, &Action::Navigate(Screen::Messages { topic_name: name.clone() }),
+        ),
 
         _ => None,
     }
@@ -191,7 +172,6 @@ fn handle_topic_ops(state: &mut AppState, action: &Action) -> Option<Command> {
         }),
 
         Action::PartitionsAdded(topic) => {
-            state.ui_state.active_modal = None;
             toast(
                 state,
                 &format!("Partitions added to '{}'", topic),
@@ -211,7 +191,6 @@ fn handle_topic_ops(state: &mut AppState, action: &Action) -> Option<Command> {
         }),
 
         Action::TopicConfigAltered(topic) => {
-            state.ui_state.active_modal = None;
             toast(
                 state,
                 &format!("Config updated for '{}'", topic),
@@ -234,7 +213,6 @@ fn handle_topic_ops(state: &mut AppState, action: &Action) -> Option<Command> {
         }),
 
         Action::TopicPurged(topic) => {
-            state.ui_state.active_modal = None;
             toast(
                 state,
                 &format!("Messages purged from '{}'", topic),

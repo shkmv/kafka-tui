@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::app::state::{
     AddPartitionsFormState, AlterConfigFormState, BrokerInfo,
     ConnectionFormState, ConnectionProfile, ConsumerGroupDetail,
-    ConsumerGroupInfo, KafkaMessage, Level, ModalType, OffsetMode,
+    ConsumerGroupInfo, KafkaMessage, Level, MessageBatch, ModalType, OffsetMode,
     ProduceFormState, PurgeTopicFormState, Screen, SidebarItem,
     TopicCreateFormState, TopicDetail, TopicInfo, TopicSortField,
 };
@@ -71,7 +71,7 @@ pub enum Action {
 
     // Messages
     FetchMessages { topic: String, offset_mode: OffsetMode, partition: Option<i32> },
-    MessagesFetched(Vec<KafkaMessage>),
+    MessagesFetched(MessageBatch),
     MessageReceived(KafkaMessage),
     MessagesFetchFailed(String),
     SelectMessage(usize),
@@ -83,7 +83,7 @@ pub enum Action {
         value: String,
         headers: HashMap<String, String>,
     },
-    MessageProduced,
+    MessageProduced(String),
     MessageProduceFailed(String),
     ToggleMessageDetail,
     ClearMessages,

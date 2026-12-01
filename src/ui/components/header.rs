@@ -51,14 +51,7 @@ impl Header {
             ConnectionStatus::Disconnected => {
                 ("Disconnected".to_string(), THEME.status_disconnected())
             }
-            ConnectionStatus::Error(e) => {
-                let msg = if e.len() > 15 {
-                    format!("Error: {}...", &e[..12])
-                } else {
-                    format!("Error: {}", e)
-                };
-                (msg, THEME.error_style())
-            }
+            ConnectionStatus::Error(e) => (format!("Error: {}", e), THEME.error_style()),
         };
 
         let status = Paragraph::new(status_text)

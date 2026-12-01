@@ -52,8 +52,12 @@ impl ConsumerGroupDetailsScreen {
                 }
             }
             None => {
-                let loading = Paragraph::new("Loading...")
-                    .style(THEME.loading_style())
+                let (message, style) = match &state.consumer_groups_state.detail_error {
+                    Some(error) => (error.as_str(), THEME.error_style()),
+                    None => ("Loading...", THEME.loading_style()),
+                };
+                let loading = Paragraph::new(message)
+                    .style(style)
                     .alignment(Alignment::Center);
                 frame.render_widget(loading, chunks[1]);
             }
@@ -130,24 +134,31 @@ impl ConsumerGroupDetailsScreen {
             .constraints([Constraint::Length(2), Constraint::Min(5)])
             .split(area);
 
-        // Summary
-        let total_lag: i64 = detail.offsets.iter().map(|o| o.lag).sum();
-        let partition_count = detail.offsets.len();
+        let offsets = match &detail.offsets {
+            Ok(offsets) if !offsets.is_empty() => offsets,
+            Ok(_) => {
+                let empty = Paragraph::new("No committed offsets")
+                    .style(THEME.muted_style())
+                    .alignment(Alignment::Center);
+                frame.render_widget(empty, chunks[1]);
+                return;
+            }
+            Err(error) => {
+                let failed = Paragraph::new(format!("Unable to read committed offsets: {error}"))
+                    .style(THEME.error_style())
+                    .alignment(Alignment::Center);
+                frame.render_widget(failed, chunks[1]);
+                return;
+            }
+        };
 
-        let lag_style = THEME.lag_style(total_lag);
+        let total_lag: Option<i64> = offsets.iter().map(|offset| offset.lag()).sum();
+        let lag_style = total_lag.map_or_else(|| THEME.muted_style(), |lag| THEME.lag_style(lag));
         let info = Paragraph::new(format!(
             " Partitions: {}  |  Total Lag: {}",
-            partition_count, format_number(total_lag)
+            offsets.len(), format_offset(total_lag)
         )).style(lag_style);
         frame.render_widget(info, chunks[0]);
-
-        if detail.offsets.is_empty() {
-            let empty = Paragraph::new("No committed offsets")
-                .style(THEME.muted_style())
-                .alignment(Alignment::Center);
-            frame.render_widget(empty, chunks[1]);
-            return;
-        }
 
         let header = Row::new(vec![
             Cell::from(" Topic").style(THEME.table_header_style()),
@@ -157,13 +168,15 @@ impl ConsumerGroupDetailsScreen {
             Cell::from("Lag").style(THEME.table_header_style()),
         ]).height(1);
 
-        let rows: Vec<Row> = detail.offsets.iter().map(|o| {
+        let rows: Vec<Row> = offsets.iter().map(|o| {
             Row::new(vec![
                 Cell::from(format!(" {}", o.topic)),
                 Cell::from(o.partition.to_string()).style(THEME.partition_style()),
                 Cell::from(format_number(o.current_offset)).style(THEME.offset_style()),
-                Cell::from(format_number(o.log_end_offset)).style(THEME.offset_style()),
-                Cell::from(format_number(o.lag)).style(THEME.lag_style(o.lag)),
+                Cell::from(format_offset(o.log_end_offset)).style(THEME.offset_style()),
+                Cell::from(format_offset(o.lag())).style(
+                    o.lag().map_or_else(|| THEME.muted_style(), |lag| THEME.lag_style(lag))
+                ),
             ])
         }).collect();
 
@@ -194,4 +207,8 @@ fn format_number(n: i64) -> String {
     } else {
         n.to_string()
     }
+}
+
+fn format_offset(value: Option<i64>) -> String {
+    value.map(format_number).unwrap_or_else(|| "Unknown".into())
 }

@@ -19,14 +19,6 @@ use kafka_tui::app::App;
     long_about = None
 )]
 struct Args {
-    /// Configuration file path
-    #[arg(short, long)]
-    config: Option<PathBuf>,
-
-    /// Broker addresses (comma-separated)
-    #[arg(short, long)]
-    brokers: Option<String>,
-
     /// Verbosity level (-v, -vv, -vvv)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
@@ -36,18 +28,11 @@ struct Args {
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
-    // Set rdkafka log level based on verbosity
-    // SAFETY: We set this before any threads are spawned
-    let rdkafka_level = if args.verbose >= 3 { "7" } else if args.verbose >= 2 { "6" } else { "0" };
-    unsafe {
-        std::env::set_var("RDKAFKA_LOG_LEVEL", rdkafka_level);
-    }
-
     // Setup logging — guard must live until app exits
     let _log_guard = setup_logging(args.verbose)?;
 
-    // Setup terminal
     enable_raw_mode()?;
+    let _terminal_mode = TerminalMode;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
@@ -56,35 +41,17 @@ async fn main() -> anyhow::Result<()> {
     // Hide cursor
     terminal.hide_cursor()?;
 
-    // Run application
-    let result = run_app(&mut terminal, args).await;
-
-    // Cleanup terminal
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-
-    // Handle any errors from the app
-    if let Err(e) = result {
-        eprintln!("Error: {}", e);
-        std::process::exit(1);
-    }
-
+    App::new().run(&mut terminal).await?;
     Ok(())
 }
 
-async fn run_app<B: Backend>(
-    terminal: &mut Terminal<B>,
-    _args: Args,
-) -> anyhow::Result<()> {
-    let mut app = App::new();
+struct TerminalMode;
 
-    // If brokers were provided via CLI, we could auto-connect here
-    // For now, just start the app normally
-
-    app.run(terminal).await?;
-
-    Ok(())
+impl Drop for TerminalMode {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(io::stdout(), LeaveAlternateScreen, crossterm::cursor::Show);
+    }
 }
 
 fn setup_logging(verbosity: u8) -> anyhow::Result<tracing_appender::non_blocking::WorkerGuard> {

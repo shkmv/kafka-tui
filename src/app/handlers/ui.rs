@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::app::actions::{Action, Command};
 use crate::app::state::{
-    AppState, AuthConfig, AuthType, ConfirmAction, ConnectionProfile, ConnectionStatus,
+    AppState, AuthConfig, AuthType, ConfirmAction, ConnectionProfile,
     InputAction, Level, ModalType, ToastMessage,
 };
 use crate::app::validation::{
@@ -126,6 +126,9 @@ fn confirm_action(action: ConfirmAction) -> Command {
         ConfirmAction::DeleteTopic(name) => Command::DeleteKafkaTopic(name),
         ConfirmAction::DeleteConnection(id) => Command::DeleteConnectionProfile(id),
         ConfirmAction::DisconnectCluster => Command::DisconnectFromKafka,
+        ConfirmAction::PurgeTopic { topic, before_offset } => {
+            Command::PurgeKafkaTopic { topic, before_offset }
+        }
     }
 }
 
@@ -140,6 +143,14 @@ fn confirm_input(state: &mut AppState, action: InputAction, value: String) -> Co
             state.consumer_groups_state.filter = value;
             state.consumer_groups_state.selected_index = 0;
             Command::None
+        }
+        InputAction::ConnectionPassword(mut profile) => {
+            if let Some(secret) = profile.auth.password_mut().filter(|_| !value.is_empty()) {
+                *secret = value;
+                super::connection::connect(state, profile)
+            } else {
+                Command::None
+            }
         }
         InputAction::ProduceMessage { topic } => Command::ProduceKafkaMessage {
             topic,
@@ -188,9 +199,7 @@ fn confirm_connection(
         created_at: Utc::now(),
         last_used: None,
     };
-    state.connection.status = ConnectionStatus::Connecting;
-    state.connection.active_profile = Some(profile.clone());
-    Command::ConnectToKafka(profile)
+    super::connection::connect(state, profile)
 }
 
 fn confirm_topic_create(
@@ -253,24 +262,29 @@ fn confirm_alter_config(form: crate::app::state::AlterConfigFormState) -> Comman
 }
 
 fn confirm_purge(state: &mut AppState, form: crate::app::state::PurgeTopicFormState) -> Command {
-    if form.purge_all {
-        Command::PurgeKafkaTopic {
-            topic: form.topic,
-            before_offset: i64::MAX,
-        }
+    let before_offset = if form.purge_all {
+        i64::MAX
     } else {
         match parse_offset(&form.offset) {
-            Ok(offset) => Command::PurgeKafkaTopic {
-                topic: form.topic,
-                before_offset: offset,
-            },
+            Ok(offset) => offset,
             Err(e) => {
                 toast(state, &e.to_string(), Level::Error);
                 state.ui_state.active_modal = Some(ModalType::PurgeTopicForm(form));
-                Command::None
+                return Command::None;
             }
         }
-    }
+    };
+    let scope = if form.purge_all {
+        "all records".into()
+    } else {
+        format!("records before offset {before_offset} in every partition")
+    };
+    state.ui_state.active_modal = Some(ModalType::Confirm {
+        title: "Confirm purge".into(),
+        message: format!("Permanently delete {scope} from '{}'?", form.topic),
+        action: ConfirmAction::PurgeTopic { topic: form.topic, before_offset },
+    });
+    Command::None
 }
 
 #[cfg(test)]
@@ -432,6 +446,15 @@ mod tests {
     }
 
     #[test]
+    fn purge_requires_a_scope_and_a_second_confirmation() {
+        let mut state = AppState::default();
+        let form = PurgeTopicFormState::new("sample".into());
+        assert!(!form.purge_all);
+        assert!(matches!(confirm_purge(&mut state, form), Command::None));
+        assert!(matches!(state.ui_state.active_modal, Some(ModalType::PurgeTopicForm(_))));
+    }
+
+    #[test]
     fn confirm_purge_all() {
         let mut state = AppState::default();
         let form = PurgeTopicFormState {
@@ -439,7 +462,8 @@ mod tests {
             offset: String::new(),
             purge_all: true,
         };
-        let cmd = confirm_purge(&mut state, form);
+        assert!(matches!(confirm_purge(&mut state, form), Command::None));
+        let cmd = handle_modal_confirm(&mut state);
         assert!(matches!(
             cmd,
             Command::PurgeKafkaTopic { before_offset, .. }
@@ -455,7 +479,8 @@ mod tests {
             offset: "100".into(),
             purge_all: false,
         };
-        let cmd = confirm_purge(&mut state, form);
+        assert!(matches!(confirm_purge(&mut state, form), Command::None));
+        let cmd = handle_modal_confirm(&mut state);
         assert!(matches!(
             cmd,
             Command::PurgeKafkaTopic { before_offset: 100, .. }

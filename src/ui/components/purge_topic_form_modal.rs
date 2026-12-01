@@ -58,7 +58,7 @@ impl PurgeTopicFormModal {
             frame.render_widget(input, chunks[6]);
         }
 
-        let hint = Paragraph::new("Tab/Space: toggle | Enter: purge | Esc: cancel")
+        let hint = Paragraph::new("Tab/Space: toggle | Enter: review | Esc: cancel")
             .style(THEME.muted_style())
             .alignment(Alignment::Center);
         frame.render_widget(hint, chunks[7]);

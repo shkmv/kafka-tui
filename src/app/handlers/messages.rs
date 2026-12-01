@@ -1,7 +1,7 @@
 //! Message-related action handlers.
 
 use crate::app::actions::{Action, Command};
-use crate::app::state::{AppState, Level, OffsetMode, Screen};
+use crate::app::state::{AppState, Level, Screen};
 
 use super::super::update::toast;
 
@@ -14,6 +14,7 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             partition,
         } => {
             state.messages_state.loading = true;
+            state.messages_state.warning = None;
             state.messages_state.offset_mode = offset_mode.clone();
             state.messages_state.partition_filter = *partition;
             Some(Command::FetchMessages {
@@ -24,8 +25,9 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             })
         }
 
-        Action::MessagesFetched(msgs) => {
-            state.messages_state.messages = msgs.clone();
+        Action::MessagesFetched(batch) => {
+            state.messages_state.messages = batch.messages.clone();
+            state.messages_state.warning = batch.warning.clone();
             state.messages_state.loading = false;
             state.messages_state.selected_index = 0;
             Some(Command::None)
@@ -42,11 +44,8 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
 
         Action::MessagesFetchFailed(e) => {
             state.messages_state.loading = false;
-            toast(
-                state,
-                &format!("Failed to fetch messages: {}", e),
-                Level::Error,
-            );
+            state.messages_state.warning = Some(e.clone());
+            toast(state, &format!("Failed to fetch messages: {e}"), Level::Error);
             Some(Command::None)
         }
 
@@ -79,16 +78,15 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
             headers: headers.clone(),
         }),
 
-        Action::MessageProduced => {
-            state.ui_state.active_modal = None;
+        Action::MessageProduced(topic) => {
             toast(state, "Message produced", Level::Success);
-            if let Screen::Messages { topic_name } = &state.active_screen {
-                Some(Command::FetchMessages {
-                    topic: topic_name.clone(),
-                    offset_mode: OffsetMode::Latest,
-                    partition: None,
-                    limit: 100,
-                })
+            if matches!(&state.active_screen, Screen::Messages { topic_name } if topic_name == topic) {
+                let action = Action::FetchMessages {
+                    topic: topic.clone(),
+                    offset_mode: state.messages_state.offset_mode.clone(),
+                    partition: state.messages_state.partition_filter,
+                };
+                handle(state, &action)
             } else {
                 Some(Command::None)
             }
@@ -106,6 +104,8 @@ pub fn handle(state: &mut AppState, action: &Action) -> Option<Command> {
 
         Action::ClearMessages => {
             state.messages_state.messages.clear();
+            state.messages_state.loading = false;
+            state.messages_state.warning = None;
             state.messages_state.selected_index = 0;
             Some(Command::None)
         }

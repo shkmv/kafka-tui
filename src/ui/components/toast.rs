@@ -43,11 +43,11 @@ impl Toast {
         // Clear background
         frame.render_widget(Clear, area);
 
-        let (icon, border_style) = match toast.level {
-            Level::Info => ("", THEME.info_style()),
-            Level::Success => ("", THEME.success_style()),
-            Level::Warning => ("", THEME.warning_style()),
-            Level::Error => ("", THEME.error_style()),
+        let border_style = match toast.level {
+            Level::Info => THEME.info_style(),
+            Level::Success => THEME.success_style(),
+            Level::Warning => THEME.warning_style(),
+            Level::Error => THEME.error_style(),
         };
 
         let block = Block::default()
@@ -58,15 +58,7 @@ impl Toast {
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
-        // Message with icon
-        let message = format!(" {} {}", icon, toast.message);
-        let truncated = if message.len() > (inner.width as usize - 2) {
-            format!("{}...", &message[..inner.width as usize - 5])
-        } else {
-            message
-        };
-
-        let paragraph = Paragraph::new(truncated)
+        let paragraph = Paragraph::new(format!(" {}", toast.message))
             .style(THEME.toast_style(&toast.level));
         frame.render_widget(paragraph, inner);
     }

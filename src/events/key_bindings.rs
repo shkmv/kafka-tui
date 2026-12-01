@@ -39,12 +39,15 @@ pub fn modal_key_binding(key: KeyEvent, modal: &ModalType) -> Option<Action> {
             KeyCode::Esc | KeyCode::Char('n' | 'N') => Some(Action::ModalCancel),
             _ => None,
         },
-        ModalType::Input { value, .. } => match key.code {
+        ModalType::Input { value, action, .. } => match key.code {
+            KeyCode::Enter if matches!(action, InputAction::ConnectionPassword(_)) && value.is_empty() => None,
             KeyCode::Enter => Some(Action::ModalConfirm),
             KeyCode::Esc => Some(Action::ModalCancel),
             KeyCode::Char(c) => Some(Action::UpdateModalInput(format!("{}{}", value, c))),
             KeyCode::Backspace => {
-                Some(Action::UpdateModalInput(value[..value.len().saturating_sub(1)].into()))
+                let mut value = value.clone();
+                value.pop();
+                Some(Action::UpdateModalInput(value))
             }
             _ => None,
         },

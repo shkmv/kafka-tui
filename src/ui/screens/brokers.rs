@@ -42,14 +42,15 @@ impl BrokersScreen {
 
         // Summary
         let broker_count = state.brokers_state.brokers.len();
-        let controller = state.brokers_state.brokers.iter()
-            .find(|b| b.is_controller)
-            .map(|b| format!("Controller: {}", b.id))
-            .unwrap_or_else(|| "Controller: Unknown".to_string());
+        let controller = state.brokers_state.brokers.iter().find(|b| b.is_controller);
+        let controller_status = controller.map_or_else(
+            || "Controller: Unknown".into(),
+            |broker| format!("Controller: {}", broker.id),
+        );
 
         let summary = Paragraph::new(format!(
             " {} brokers | {}",
-            broker_count, controller
+            broker_count, controller_status
         )).style(THEME.muted_style());
         frame.render_widget(summary, chunks[0]);
 
@@ -62,7 +63,13 @@ impl BrokersScreen {
         ]).height(1);
 
         let rows: Vec<Row> = state.brokers_state.brokers.iter().map(|b| {
-            let role = if b.is_controller { "Controller" } else { "Follower" };
+            let role = if b.is_controller {
+                "Controller"
+            } else if controller.is_some() {
+                "Broker"
+            } else {
+                "Unknown"
+            };
             let role_style = if b.is_controller {
                 THEME.success_style()
             } else {
